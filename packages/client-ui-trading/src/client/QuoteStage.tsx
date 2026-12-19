@@ -5,7 +5,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import {
-  fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
+  BridgeError, fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
   fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchFloatChipConcentration, fetchNews, type ClientNewsItem, type TradeRowsReason,
 } from './api.ts'
@@ -56,6 +56,11 @@ import { MARKET_INDICES, getMarketSessionStatus, type MarketIndexDef } from './m
 import { restoreFormingBar, withTickerBar, type TickerSnapshot } from './ticker-bar.ts'
 import { usePoll } from './usePoll.ts'
 import { residentPollMs } from './quote-budget.ts'
+import { intradayCandidates, intradayRequest } from './intraday-series.ts'
+import { MARKET_TIMEZONE, marketLocalDay } from './market-time.ts'
+import {
+  INTRADAY_VIEW_INTERVAL, buildIntradayWhitespace, computeIntradayVwap, intradaySessionBreaks, selectIntradayKlines,
+} from './multi-quote-intraday.ts'
 import { NewsFeedPane } from './NewsFeedPane.tsx'
 import { MarkerTooltip } from './MarkerTooltip.tsx'
 import { createMarkerStateStore } from './marker-state.ts'
@@ -77,6 +82,9 @@ const TRADE_DESK_POLL_MS = 15000
 const NEWS_POLL_MS = 60000
 const DAILY_LIMIT = 750
 const klineLimit = (market: MarketId): number => (market === 'crypto' ? 300 : 500)
+const TERMINAL_INTRADAY_CODES = new Set(['TRADING_SYMBOL_NOT_FOUND', 'TRADING_UNSUPPORTED_SYMBOL', 'TRADING_RATE_LIMITED'])
+const isTerminalIntradayError = (error: unknown): boolean =>
+  error instanceof BridgeError && (error.status === 401 || error.status === 403 || (error.code !== undefined && TERMINAL_INTRADAY_CODES.has(error.code)))
 
 const RATIO_TIER_KEY: Record<FiveDayTier, MarketLocaleKey> = {
   lt1: 'volumeRatio.tier.lt1', lt2: 'volumeRatio.tier.lt2', lt3: 'volumeRatio.tier.lt3',
@@ -199,19 +207,25 @@ export function QuoteStage({
   const indicatorLoadFailure = useSyncExternalStore(subscribeIndicatorLoad, readIndicatorLoadFailure)
 
   const [chartInterval, setIntervalFor] = useState<string>(() => (market === undefined ? '1d' : readInterval(market)))
+  const isIntradayView = chartInterval === INTRADAY_VIEW_INTERVAL
   const [daily, setDaily] = useState<Kline[] | null>(null)
   const [klines, setKlines] = useState<Kline[] | null>(null)
   const [klinesInterval, setKlinesInterval] = useState<string | null>(null)
   const [klinesProvider, setKlinesProvider] = useState<string | undefined>(undefined)
+  const [intradayStepMin, setIntradayStepMin] = useState<1 | 5>(1)
+  const intradayGranularityRef = useRef<'1m' | '5m' | undefined>(undefined)
   const [kError, setKError] = useState<string | null>(null)
   const [ticker, setTicker] = useState<Ticker | null>(null)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [editingIndicator, setEditingIndicator] = useState<string | null>(null)
-  const applicableInstances = useMemo(
-    () => selectApplicableInstances(visibleInstances, market, chartInterval),
-    [visibleInstances, market, chartInterval],
-  )
+  const applicableInstances = useMemo(() => {
+    const selected = selectApplicableInstances(visibleInstances, market, chartInterval)
+    // Intraday mode mirrors Multi-Chart: the price pane is a clean area chart with
+    // VWAP only; candle-oriented main-pane overlays are suppressed, sub-pane
+    // indicators remain available.
+    return isIntradayView ? selected.filter(inst => indicators.get(inst.id)?.pane !== 'main') : selected
+  }, [visibleInstances, market, chartInterval, isIntradayView])
   const chartBoxRef = useRef<HTMLDivElement | null>(null)
   const [stageTab, setStageTab] = useState<StageTab>('chart')
   const viewTab: StageTab = (stageTab === 'derivatives' && market !== 'crypto') || (stageTab === 'fundamentals' && market === 'crypto') ? 'chart' : stageTab
@@ -284,6 +298,7 @@ export function QuoteStage({
   }, residentPollMs(activeMarket, TICKER_POLL_MS), [activeMarket])
 
   useEffect(() => { if (market !== undefined) setIntervalFor(readInterval(market)) }, [market])
+  useEffect(() => { intradayGranularityRef.current = undefined }, [market, symbol, chartInterval])
   useEffect(() => {
     if (chartInterval === FIVE_DAY_INTERVAL && fiveDayCap === 'no') {
       setIntervalFor('1d')
@@ -302,6 +317,40 @@ export function QuoteStage({
     const request = `${market}:${symbol}:${chartInterval}`
     requestRef.current = request
     try {
+      if (chartInterval === INTRADAY_VIEW_INTERVAL) {
+        // Single-session view, same contract as a Multi-Chart cell: try 1m first,
+        // fall back to 5m when the routed connector cannot serve 1m, then keep only
+        // the bars belonging to the latest trading day in the market's timezone.
+        const preferred = intradayGranularityRef.current
+        const allCandidates = intradayCandidates(market)
+        const order = preferred !== undefined ? [preferred, ...allCandidates.filter(iv => iv !== preferred)] : [...allCandidates]
+        let fetched: Kline[] | null = null
+        let usedInterval: '1m' | '5m' = order[0] ?? '1m'
+        let lastErr: unknown = null
+        for (const iv of order) {
+          try {
+            const req = intradayRequest(market, iv)
+            const raw = await fetchKlines(market, symbol, req.interval, req.limit)
+            if (requestRef.current !== request) return
+            fetched = selectIntradayKlines(market, raw)
+            usedInterval = iv
+            intradayGranularityRef.current = iv
+            break
+          } catch (error) {
+            if (requestRef.current !== request) return
+            if (isTerminalIntradayError(error)) throw error
+            lastErr = error
+          }
+        }
+        if (requestRef.current !== request) return
+        if (fetched === null && lastErr !== null) throw lastErr
+        setKlines(fetched ?? [])
+        setIntradayStepMin(usedInterval === '5m' ? 5 : 1)
+        setKlinesInterval(INTRADAY_VIEW_INTERVAL)
+        setKlinesProvider(undefined)
+        setKError(null)
+        return
+      }
       const page = chartInterval === FIVE_DAY_INTERVAL ? await fetchKlinesFrom(market, symbol, '1m', FIVE_DAY_KLINE_LIMIT) : undefined
       const rows = page !== undefined
         ? toFiveDayBars(market, page.klines).map(b => b.kline)
@@ -407,7 +456,7 @@ export function QuoteStage({
 
   const activeProvider = market === undefined ? undefined : providers[market]
   barSourceRef.current = klinesInterval === FIVE_DAY_INTERVAL ? (klinesProvider ?? activeProvider) : activeProvider
-  barIntervalRef.current = klinesInterval
+  barIntervalRef.current = isIntradayView ? (intradayStepMin === 5 ? '5m' : '1m') : klinesInterval
 
   usePoll(async () => {
     if (market === undefined || symbol === undefined) return
@@ -420,7 +469,18 @@ export function QuoteStage({
         lastTickerRef.current = { ticker: result.ticker, source: tickerSource }
         setTicker(result.ticker)
         if (!tickerBarMergeable(barSourceRef.current, tickerSource)) return
-        setKlines(prev => (prev === null ? prev : withTickerBar(prev, result.ticker, { market, interval: barIntervalRef.current })))
+        setKlines(prev => {
+          if (prev === null) return prev
+          if (isIntradayView) {
+            const tz = MARKET_TIMEZONE[market]
+            const last = prev[prev.length - 1]
+            // Never push a new session's (or weekend's) ticker into the last
+            // completed session's intraday line before the next resync.
+            if (tz !== null && result.ticker.timestamp > 0 && last !== undefined
+              && marketLocalDay(tz, result.ticker.timestamp) !== marketLocalDay(tz, last.openTime)) return prev
+          }
+          return withTickerBar(prev, result.ticker, { market, interval: barIntervalRef.current })
+        })
       }
     } catch { /* retry next tick */ }
   }, residentPollMs(market, TICKER_POLL_MS), [market, symbol])
@@ -456,10 +516,40 @@ export function QuoteStage({
   const [fiveDayDays, setFiveDayDays] = useState<number>(FIVE_DAY_DEFAULT_DAYS)
   const stepFiveDayDays = useCallback((delta: -1 | 1): void => { setFiveDayDays(c => clampFiveDayDays(c + delta)) }, [])
 
+  // Only feed bars fetched for the active interval into the chart. This keeps a
+  // previous daily/minute series from flashing under the synthetic intraday
+  // view while its first single-session fetch is in flight.
+  const seriesSourceKlines = klinesInterval === chartInterval ? klines : null
   const { seriesKlines, fiveDayProps, fiveDayBarAux } = useMemo(
-    () => deriveFiveDaySlice(klines, klinesInterval, chartInterval, activeMarket, fiveDayDays),
-    [klines, klinesInterval, chartInterval, activeMarket, fiveDayDays],
+    () => deriveFiveDaySlice(seriesSourceKlines, klinesInterval, chartInterval, activeMarket, fiveDayDays),
+    [seriesSourceKlines, klinesInterval, chartInterval, activeMarket, fiveDayDays],
   )
+  const intradayVwap = useMemo(
+    () => (isIntradayView && seriesKlines !== null ? computeIntradayVwap(seriesKlines) : []),
+    [isIntradayView, seriesKlines],
+  )
+  const intradayWhitespaceTimes = useMemo(
+    () => (isIntradayView ? buildIntradayWhitespace(activeMarket, seriesKlines ?? [], intradayStepMin) : []),
+    [isIntradayView, activeMarket, seriesKlines, intradayStepMin],
+  )
+  const intradayBreakTimes = useMemo(
+    () => (isIntradayView ? intradaySessionBreaks(activeMarket, seriesKlines ?? [], intradayWhitespaceTimes) : []),
+    [isIntradayView, activeMarket, seriesKlines, intradayWhitespaceTimes],
+  )
+  // Idle stats on the single-session view summarize the whole day rather than
+  // the last one-minute bar; hovering still switches them to that bar's OHLCV.
+  const intradaySummary = useMemo(() => {
+    if (!isIntradayView || seriesKlines === null || seriesKlines.length === 0) return null
+    let high = Number.NEGATIVE_INFINITY
+    let low = Number.POSITIVE_INFINITY
+    let volume = 0
+    for (const bar of seriesKlines) {
+      if (Number.isFinite(bar.high)) high = Math.max(high, bar.high)
+      if (Number.isFinite(bar.low)) low = Math.min(low, bar.low)
+      if (Number.isFinite(bar.volume)) volume += bar.volume
+    }
+    return { open: seriesKlines[0]?.open, high, low, volume }
+  }, [isIntradayView, seriesKlines])
   const fiveDayWheel = chartInterval === FIVE_DAY_INTERVAL && fiveDayCap === 'yes' ? stepFiveDayDays : undefined
   const rangeStats = useMemo(
     () => (rangeSelection !== null && seriesKlines !== null ? computeRangeStats(seriesKlines, rangeSelection.start, rangeSelection.end) : null),
@@ -467,7 +557,7 @@ export function QuoteStage({
   )
 
   const kdasInstance = applicableInstances.find(inst => inst.id === KDAS_ID)
-  const kdasMenuEnabled = market !== undefined && symbol !== undefined && !INTRADAY_INTERVALS.has(chartInterval) && kdasInstance !== undefined
+  const kdasMenuEnabled = market !== undefined && symbol !== undefined && !INTRADAY_INTERVALS.has(chartInterval) && !isIntradayView && kdasInstance !== undefined
   const kdasScopeParams = kdasInstance !== undefined && market !== undefined && symbol !== undefined
     ? effectiveInstanceParams(kdasInstance, market, symbol)
     : undefined
@@ -486,7 +576,19 @@ export function QuoteStage({
     })
   }, [seriesKlines, applicableInstances, rosterVersion, market, symbol, auxState.series, auxState.liveKeys, fiveDayBarAux])
 
-  const mainOverlays = useMemo(() => indicatorGroups.filter(g => g.pane === 'main'), [indicatorGroups])
+  const mainOverlays = useMemo(() => {
+    if (isIntradayView) {
+      if (!intradayVwap.some(v => v !== undefined)) return []
+      // Same single-session VWAP overlay used by Multi-Chart intraday cells.
+      return [{
+        key: 'vwap',
+        id: 'vwap',
+        title: t('multiQuote.readout.avg'),
+        outputs: [{ key: 'VWAP', kind: 'line' as const, color: '#d97706', darkColor: '#fbbf24', lineWidth: 1.2, values: intradayVwap }],
+      }]
+    }
+    return indicatorGroups.filter(g => g.pane === 'main')
+  }, [isIntradayView, intradayVwap, indicatorGroups, t])
   const kdasLineColor = useCallback(
     (kd: number): string => mainOverlays.find(g => g.id === KDAS_ID)?.outputs.find(o => o.key === kdasOutputKey(kd))?.color ?? KDAS_LINE_FALLBACK,
     [mainOverlays],
@@ -560,7 +662,10 @@ export function QuoteStage({
   const readoutCandle = seriesKlines !== null && readoutIndex !== null ? seriesKlines[readoutIndex] : undefined
   const readoutPrevClose = resolveReadoutPrevClose(seriesKlines, readoutIndex, stats.prevClose)
 
-  const allDefinitions = useMemo(() => availableDefinitions(indicators.list(), market), [rosterVersion, market])
+  const allDefinitions = useMemo(() => {
+    const defs = availableDefinitions(indicators.list(), market)
+    return isIntradayView ? defs.filter(def => def.pane !== 'main') : defs
+  }, [rosterVersion, market, isIntradayView])
 
   const signalMarkers = useMemo<readonly ChartSignalMarkerInput[] | undefined>(() => {
     if (bars.length < 30) return undefined
@@ -599,7 +704,7 @@ export function QuoteStage({
     )
   }
 
-  const intervals = chartIntervals(market, capabilities[market])
+  const intervals = [INTRADAY_VIEW_INTERVAL, ...chartIntervals(market, capabilities[market])]
   const color = directionColor(stats.pct ?? 0, colorMode)
   const tradFiPerp = isTradFiPerp(rowForm({ symbol }), resolveAssetClass(market, {
     symbol, ...(instrument?.assetClass !== undefined ? { assetClass: instrument.assetClass } : {}),
@@ -613,12 +718,13 @@ export function QuoteStage({
     { id: 'news', label: 'quote.tab.news', show: true },
     { id: 'announcements', label: 'quote.tab.announcements', show: true },
   ]
+  const idleSessionStats = isIntradayView && hoverIndex === null && intradaySummary !== null
   const statCells: Array<[MarketLocaleKey, string]> = [
     ['quote.prevClose', fmtPrice(readoutPrevClose)],
-    ['quote.open', fmtPrice(readoutCandle?.open)],
-    ['quote.high', fmtPrice(readoutCandle?.high)],
-    ['quote.low', fmtPrice(readoutCandle?.low)],
-    ['quote.volume', fmtCompact(readoutCandle?.volume, numLocale)],
+    ['quote.open', fmtPrice(idleSessionStats ? intradaySummary.open : readoutCandle?.open)],
+    ['quote.high', fmtPrice(idleSessionStats ? intradaySummary.high : readoutCandle?.high)],
+    ['quote.low', fmtPrice(idleSessionStats ? intradaySummary.low : readoutCandle?.low)],
+    ['quote.volume', fmtCompact(idleSessionStats ? intradaySummary.volume : readoutCandle?.volume, numLocale)],
   ]
   const toolbarToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
     { key: 'trade.toggle', active: tradeDeskOpen, onClick: () => setTradeDeskOpen(o => { writeBoolFlag(TRADE_DESK_OPEN_KEY, !o); return !o }) },
@@ -723,6 +829,7 @@ export function QuoteStage({
                 <IndicatorPicker
                   t={t}
                   market={market}
+                  hideMain={isIntradayView}
                   instances={visibleInstances}
                   activeInstances={instances}
                   editingIndicator={editingIndicator}
@@ -784,9 +891,11 @@ export function QuoteStage({
                 <TvChart
                   bars={bars}
                   dataKey={`${market}:${symbol}:${chartInterval}`}
-                  intraday={INTRADAY_INTERVALS.has(chartInterval)}
+                  intraday={isIntradayView || INTRADAY_INTERVALS.has(chartInterval)}
+                  chartType={isIntradayView ? 'intraday' : 'candles'}
+                  {...(isIntradayView ? { whitespaceTimes: intradayWhitespaceTimes, sessionBreakTimes: intradayBreakTimes } : {})}
                   {...(fiveDayProps !== undefined ? { fiveDay: fiveDayProps } : {})}
-                  {...(fiveDayProps !== undefined && stats.prevClose !== undefined ? { percentRef: stats.prevClose } : {})}
+                  {...((isIntradayView || fiveDayProps !== undefined) && stats.prevClose !== undefined ? { percentRef: stats.prevClose } : {})}
                   onFiveDayWheel={fiveDayWheel}
                   colorMode={colorMode}
                   mainOverlays={mainOverlays}
@@ -969,12 +1078,14 @@ interface PickerSharedProps {
 
 export function IndicatorPicker(props: PickerSharedProps & {
   market?: MarketId | undefined
+  /** Intraday mode draws only the VWAP main overlay; candle-oriented overlays are hidden until another interval is selected. */
+  hideMain?: boolean | undefined
   loadFailure: IndicatorLoadFailure | null
   onRetryLoad: () => void
   onClose: () => void
 }): React.JSX.Element {
-  const { t, market, activeInstances, scopeKey, loadFailure, onRetryLoad, onClose } = props
-  const definitions = availableDefinitions(indicators.list(), market)
+  const { t, market, activeInstances, scopeKey, loadFailure, onRetryLoad, onClose, hideMain = false } = props
+  const definitions = availableDefinitions(indicators.list(), market).filter(def => !hideMain || def.pane !== 'main')
   const keyDays = useMemo(() => {
     if (market === undefined || scopeKey === undefined) return []
     const sep = scopeKey.indexOf(':')
@@ -1232,7 +1343,7 @@ const fmtDay = (ms: number): string => {
 function readInterval(market: MarketId): string {
   try {
     const raw = localStorage.getItem(INTERVAL_KEY_PREFIX + market)
-    if (raw !== null && rememberableInterval(market, raw)) return raw
+    if (raw !== null && (raw === INTRADAY_VIEW_INTERVAL || rememberableInterval(market, raw))) return raw
   } catch { /* ignore */ }
   return '1d'
 }
