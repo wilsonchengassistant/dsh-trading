@@ -731,6 +731,7 @@ export interface TradingBridgeService {
   fetchFundamentals: typeof fetchFundamentals
   fetchNews: typeof fetchNews
   fetchFlash: typeof fetchFlash
+  fetchMarkets: typeof fetchMarkets
   fetchSymbols: typeof fetchSymbols
   subscribeTradingEvents: typeof subscribeTradingEvents
 }
@@ -739,6 +740,6 @@ export function createTradingBridgeService(): TradingBridgeService {
   return {
     fetchKlines, fetchCustomStrategies, saveCustomStrategy, deleteCustomStrategy, resetStrategy,
     fetchStrategyTombstones, fetchCustomScreeners, saveCustomScreener, deleteCustomScreener, resetScreener,
-    fetchKnowledgeCards, importKnowledgeBundle, fetchFundamentals, fetchNews, fetchFlash, fetchSymbols, subscribeTradingEvents,
+    fetchKnowledgeCards, importKnowledgeBundle, fetchFundamentals, fetchNews, fetchFlash, fetchMarkets, fetchSymbols, subscribeTradingEvents,
   }
 }

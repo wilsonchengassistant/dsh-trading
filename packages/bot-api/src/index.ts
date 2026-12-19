@@ -125,9 +125,19 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       newsRegistry: webCtx.get('tradingNewsRegistry', false) as import('./bridge.ts').TradingNewsRegistryLike | undefined,
       newsKey: () => (webCtx.get('tradingMarketRouter', false) as { newsKey?: () => string | undefined } | undefined)?.newsKey?.(),
       newsSources: market => (webCtx.get('tradingMarketRouter', false) as { newsSources?: (m: string) => readonly string[] | undefined } | undefined)?.newsSources?.(market),
-      flashFeed: webCtx.get('tradingFlashFeed', false) as import('./bridge.ts').FlashFeedLike | undefined,
-      macroFeed: webCtx.get('tradingMacroFeed', false) as import('./bridge.ts').MacroFeedLike | undefined,
-      predictionFeed: webCtx.get('tradingPredictionFeed', false) as import('./bridge.ts').PredictionFeedLike | undefined,
+      // Resolve feeds lazily: enabling/reloading Jin10 (or Polymarket) after the
+      // bridge mounted must become visible to /flash, /macro and /prediction
+      // without a process restart. Snapshotting undefined at startup left the
+      // GUI panels stuck on "source unavailable".
+      get flashFeed() {
+        return webCtx.get('tradingFlashFeed', false) as import('./bridge.ts').FlashFeedLike | undefined
+      },
+      get macroFeed() {
+        return webCtx.get('tradingMacroFeed', false) as import('./bridge.ts').MacroFeedLike | undefined
+      },
+      get predictionFeed() {
+        return webCtx.get('tradingPredictionFeed', false) as import('./bridge.ts').PredictionFeedLike | undefined
+      },
       guiApproval,
     }))
 

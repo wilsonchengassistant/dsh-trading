@@ -2,7 +2,7 @@
  * Yahoo Finance v8 chart API 客户端（dsh-trading us 切片）。
  * @module @dshtrading/connector-yahoo/rest
  */
-import type { Interval, Kline, KlineCapability, Ticker } from '@dshtrading/api'
+import type { InstrumentRef, Interval, Kline, KlineCapability, Ticker } from '@dshtrading/api'
 import { DEFAULT_CONNECTOR_TIMEOUT_MS, TradingServiceError, fetchTextWithTimeout, parseIntervalMs } from '@dshtrading/api/connector-kit'
 
 export { TradingServiceError }
@@ -37,6 +37,42 @@ export function yahooKlineCapabilities(): KlineCapability[] {
   return [...INTERVAL_TO_YAHOO].map(([interval]) => ({
     interval, maxBars: interval === '1m' ? YAHOO_ONE_MINUTE_MAX_BARS : YAHOO_KLINE_MAX_BARS,
   }))
+}
+
+const US_SYMBOL_DIRECTORY_URLS = {
+  nasdaqListed: 'https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt',
+  otherListed: 'https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt',
+} as const
+const US_SYMBOL_DIRECTORY_TTL_MS = 6 * 60 * 60 * 1000
+
+/**
+ * Parse one pipe-delimited Nasdaq Trader symbol directory.
+ *
+ * Keeps only common/class shares and ETFs that are not flagged as test issues;
+ * preferred shares (`$`), units/warrants/rights (`U`/`W`/`R` suffixes) and other
+ * non-common lines are dropped. Dot-class tickers such as BRK.B become BRK-B.
+ */
+export function parseUsSymbolDirectory(text: string, testIssueIndex: number): InstrumentRef[] {
+  const out: InstrumentRef[] = []
+  const lines = String(text).split(/\r?\n/)
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (!line || line.startsWith('File Creation Time')) continue
+    const cells = line.split('|')
+    if (cells.length <= testIssueIndex) continue
+    const rawSymbol = (cells[0] ?? '').trim()
+    const name = (cells[1] ?? '').trim()
+    if (!rawSymbol || rawSymbol.includes('$') || cells[testIssueIndex]?.trim() !== 'N') continue
+    if (!/^[A-Z]{1,5}(?:\.[A-Z])?$/.test(rawSymbol)) continue
+    // Dotted OTC/listed suffixes U/W/R are units, warrants and rights, not common/class shares.
+    if (rawSymbol.includes('.') && ['U', 'W', 'R'].includes(rawSymbol.split('.')[1] as string)) continue
+    out.push({
+      symbol: rawSymbol.replace('.', '-'),
+      ...(name ? { name } : {}),
+      assetClass: 'equity',
+    })
+  }
+  return out
 }
 
 const RANGE_BY_INTERVAL: ReadonlyMap<Interval, string> = new Map([
@@ -89,6 +125,7 @@ export class YahooRestClient {
   readonly #timeoutMs: number
   readonly #fetchImpl: typeof fetch
   readonly #userAgent: string
+  #instrumentsCache: { fetchedAt: number; items: InstrumentRef[] } | undefined
 
   constructor(options: YahooRestOptions = {}) {
     this.#baseUrl = options.baseUrl ?? 'https://query1.finance.yahoo.com'
@@ -158,5 +195,42 @@ export class YahooRestClient {
       ...(prevClose !== undefined ? { prevClose } : {}),
       ...(changePercent !== undefined ? { changePercent } : {}),
     }
+  }
+
+  /**
+   * US-listed common/class shares and ETFs from Nasdaq Trader's public symbol
+   * directories, cached for six hours. Used by instruments_search to supplement
+   * the router's curated catalog (the Yahoo chart API itself has no listing endpoint).
+   */
+  async listInstruments(): Promise<InstrumentRef[]> {
+    const now = Date.now()
+    if (this.#instrumentsCache && now - this.#instrumentsCache.fetchedAt < US_SYMBOL_DIRECTORY_TTL_MS) return this.#instrumentsCache.items
+    const load = async (url: string, label: string, testIssueIndex: number): Promise<InstrumentRef[]> => {
+      const text = await fetchTextWithTimeout(url, {
+        provider: `Yahoo/US instrument directory (${label})`,
+        fetchImpl: this.#fetchImpl,
+        timeoutMs: this.#timeoutMs,
+        headers: {
+          accept: 'text/plain',
+          'user-agent': this.#userAgent,
+        },
+      })
+      return parseUsSymbolDirectory(text, testIssueIndex)
+    }
+    const results = await Promise.allSettled([
+      load(US_SYMBOL_DIRECTORY_URLS.nasdaqListed, 'nasdaqlisted', 3),
+      load(US_SYMBOL_DIRECTORY_URLS.otherListed, 'otherlisted', 6),
+    ])
+    const lists = results.filter((r): r is PromiseFulfilledResult<InstrumentRef[]> => r.status === 'fulfilled').map(r => r.value)
+    if (lists.length === 0) {
+      const firstFailure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      const reason = firstFailure?.reason instanceof Error ? firstFailure.reason.message : String(firstFailure?.reason ?? 'unknown error')
+      throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Yahoo/US instrument directory unavailable: ${reason}`)
+    }
+    const bySymbol = new Map<string, InstrumentRef>()
+    for (const item of lists.flat()) if (!bySymbol.has(item.symbol)) bySymbol.set(item.symbol, item)
+    const items = [...bySymbol.values()].sort((a, b) => a.symbol.localeCompare(b.symbol))
+    this.#instrumentsCache = { fetchedAt: now, items }
+    return items
   }
 }

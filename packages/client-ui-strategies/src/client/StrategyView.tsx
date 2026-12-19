@@ -64,19 +64,22 @@ export interface StrategyViewProps {
     fetchKlines: (market: string, symbol: string, interval: string, limit: number) => Promise<Kline[]>
     fetchCustomStrategies: () => Promise<Array<{ id: string; title: string; horizon: string; summary: string; paramsJson: string; computeSource: string }>>
     fetchSymbols: (market: string) => Promise<Array<{ symbol: string; name?: string }>>
+    fetchMarkets?: (() => Promise<Array<{ id: string }>>) | undefined
     subscribeTradingEvents: (handlers: { strategies?: () => void }) => () => void
     saveCustomStrategy?: ((input: StrategyEditorSaveInput) => Promise<{ ok: true } | { ok: false; reason: string } | null>) | undefined
     deleteCustomStrategy?: ((id: string) => Promise<boolean>) | undefined
     resetStrategy?: ((id: string) => Promise<{ ok: boolean; changed: boolean } | null>) | undefined
     fetchStrategyTombstones?: (() => Promise<string[]>) | undefined
   }
-  useSelection?: UseStoreState<SelectionState>
+  useSelection?: UseStoreState<SelectionState> | undefined
 }
 
 export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
   const instrument = useSelection ? useSelection((s) => s.instrument) : null
-  const market = instrument?.market ?? 'crypto'
-  const symbol = instrument?.symbol ?? 'BTCUSDT'
+  // Crypto may be disabled in this profile; fall back to the enabled US market
+  // rather than a BTC pair the router cannot serve.
+  const market = instrument?.market ?? 'us'
+  const symbol = instrument?.symbol ?? 'SPY'
 
   const [stored] = useState<StrategyStateStored>(() => readJson<StrategyStateStored>(STRATEGY_STORE_KEY, DEFAULT_STORED))
   const [section, setSection] = useState<StrategySection>(stored.section === 'screener' ? 'screener' : 'quant')

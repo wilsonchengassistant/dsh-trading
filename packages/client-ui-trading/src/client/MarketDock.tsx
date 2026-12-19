@@ -7,6 +7,7 @@ import { MarketSidebar, type MarketSidebarProps } from './MarketSidebar.tsx'
 import type { FoldStore } from './fold-store.ts'
 import { IconFoldPanel, IconQuotes, IconSettings, IconUpdate, IconWatchlist } from './icons.tsx'
 import { fetchUpdateBadge, type UpdateBadgeState, type UpdateBadgeStatus } from './api.ts'
+import { shellColumnEl } from './shell-columns.ts'
 import type { Observable, SelectionState, WatchlistGroupOpResult, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { Instrument, MarketId } from './types.ts'
 import { cx } from './ui-kit.tsx'
@@ -87,7 +88,8 @@ export function MarketDock(props: MarketDockProps) {
   useEffect(() => {
     let raf = 0
     const measure = (): void => {
-      const details = document.querySelector('div:has(> [data-shell-overlay])')?.children[2]
+      const frame = document.querySelector<HTMLElement>('div:has(> [data-shell-overlay])')
+      const details = shellColumnEl(frame, 'rightbarCol')
       setLeft(details && !details.hasAttribute('data-rightbar-col') ? Math.max(0, details.getBoundingClientRect().right) : 0)
     }
     measure()

@@ -133,7 +133,9 @@ export function MiddleStage({
           const definition = stageViews.get(view)
           if (definition === undefined) return null
           const View = definition.render
-          return <View t={t} view={view} />
+          // Plugin stage views (Strategies/Screener) need the live selection hook;
+          // without it they fell back to a disabled market.
+          return <View t={t} view={view} useSelection={useSelection} />
         })()
       )}
     </div>

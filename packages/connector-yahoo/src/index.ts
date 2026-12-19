@@ -7,7 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import type { Disposable, Interval, Kline, KlineCapability, MarketDataService, Ticker } from '@dshtrading/api'
+import type { Disposable, InstrumentRef, Interval, Kline, KlineCapability, MarketDataService, Ticker } from '@dshtrading/api'
 import { buildDryRunOrder, createPollingTickerSubscription } from '@dshtrading/api/connector-kit'
 import { INTERVAL_VOCABULARY, type YahooRestOptions, YahooRestClient, TradingServiceError, normalizeYahooSymbol } from './rest.js'
 
@@ -33,6 +33,7 @@ export class YahooMarketDataService extends Service implements MarketDataService
     this.client = new YahooRestClient(options)
   }
   getTicker(symbol: string): Promise<Ticker> { return this.client.getTicker(symbol) }
+  listInstruments(): Promise<InstrumentRef[]> { return this.client.listInstruments() }
   getKlines(symbol: string, interval: Interval, limit?: number): Promise<Kline[]> { return this.client.getKlines(symbol, interval, limit) }
   klineCapabilities(): readonly KlineCapability[] { return this.client.klineCapabilities() }
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: SubscribeTickerOptions): Disposable {

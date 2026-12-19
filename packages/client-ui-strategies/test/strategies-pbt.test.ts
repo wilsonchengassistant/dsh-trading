@@ -68,7 +68,8 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
         )
         expect(selectorTypes.length).toBeGreaterThan(0)
         expect(selectorTypes.every((kind) => kind === 'function')).toBe(true)
-        const expectedSymbol = hasInstrument ? symbol : 'BTCUSDT'
+        // Without a chart selection the view falls back to the enabled US market's SPY benchmark (crypto may be disabled).
+        const expectedSymbol = hasInstrument ? symbol : 'SPY'
         expect(container.textContent).toContain(expectedSymbol)
         unmount()
       },

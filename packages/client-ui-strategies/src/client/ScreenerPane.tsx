@@ -1,7 +1,7 @@
 /**
  * Screener pane: managed screener cards, parameters + scan limit bar, progress bar, and hit table.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   screenerParadigms,
   validateCustomScreener,
@@ -56,6 +56,8 @@ export interface ScreenerPaneProps {
   bridge: {
     fetchKlines: (market: string, symbol: string, interval: string, limit: number) => Promise<Kline[]>
     fetchSymbols: (market: string) => Promise<Array<{ symbol: string; name?: string }>>
+    /** Registered markets for the explicit screener universe selector (optional for older bridges). */
+    fetchMarkets?: (() => Promise<Array<{ id: string }>>) | undefined
     subscribeTradingEvents?: ((handlers: { strategies?: () => void }) => () => void) | undefined
     fetchCustomScreeners?: (() => Promise<Array<Record<string, unknown>>>) | undefined
     saveCustomScreener?: ((input: ScreenerEditorSaveInput) => Promise<{ ok: true } | { ok: false; reason: string } | null>) | undefined
@@ -82,6 +84,32 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
   const [universeSize, setUniverseSize] = useState<number | null>(null)
   const [rows, setRows] = useState<ScanRow[]>([])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  // The screener used to hard-wire the chart selection's market (and received
+  // no selection at all in some mounts, falling back to disabled crypto).
+  // Expose an explicit selector restricted to registered markets, defaulting
+  // to the selected chart's market, and use it for both symbols and klines.
+  const fallbackMarket = market === 'us' || market === 'hk' ? market : 'us'
+  const [scanMarket, setScanMarket] = useState(fallbackMarket)
+  const [marketChoices, setMarketChoices] = useState<readonly string[]>([fallbackMarket])
+
+  useEffect(() => {
+    let cancelled = false
+    if (typeof bridge.fetchMarkets === 'function') {
+      Promise.resolve(bridge.fetchMarkets()).then((rows) => {
+        if (cancelled) return
+        const ids = Array.isArray(rows)
+          ? rows.map(r => r && r.id).filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : []
+        if (ids.length > 0) {
+          setMarketChoices(ids)
+          setScanMarket(prev => (ids.includes(prev) ? prev : ids.includes(fallbackMarket) ? fallbackMarket : ids[0]!))
+        }
+      }).catch(() => { /* selector keeps its fallback when the bridge cannot list markets */ })
+    }
+    return () => { cancelled = true }
+  }, [bridge, fallbackMarket])
+
+  useEffect(() => { setScanMarket(fallbackMarket) }, [fallbackMarket])
 
   const bridgeRef = useRef(bridge)
   if (bridgeRef.current === null) bridgeRef.current = bridge
@@ -164,7 +192,7 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
     setUniverseSize(null)
     try {
       if (typeof bridge.fetchSymbols !== 'function') { setErrorMsg(t('sv.screener.noUniverse')); setScanning(false); return }
-      const universe = await bridge.fetchSymbols(market)
+      const universe = await bridge.fetchSymbols(scanMarket)
       if (runIdRef.current !== runId) return
       if (!universe || universe.length === 0) { setErrorMsg(t('sv.screener.noUniverse')); setScanning(false); return }
       const capped = universe.slice(0, scanLimit)
@@ -187,7 +215,7 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
         while (cursor < capped.length && runIdRef.current === runId) {
           const inst = capped[cursor++]!
           try {
-            const bars = await bridge.fetchKlines(market, inst.symbol, '1d', SCAN_KLINE_LIMIT)
+            const bars = await bridge.fetchKlines(scanMarket, inst.symbol, '1d', SCAN_KLINE_LIMIT)
             if (runIdRef.current !== runId) return
             if (bars && bars.length > 0) {
               const match = await evalOne(bars)
@@ -263,6 +291,26 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
       ) : (
         <>
           <div className={css.configBar}>
+            <div className={css.paramGroup}>
+              <label className={css.paramLabel}>{t('sv.screener.market')}:</label>
+              <select
+                className={cx(prim.input, css.paramInput)}
+                aria-label={t('sv.screener.market')}
+                data-dshtrading-screener-market=""
+                disabled={scanning}
+                value={scanMarket}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setScanMarket(next)
+                  setRows([])
+                  setErrorMsg(null)
+                  setUniverseSize(null)
+                  setProgress({ done: 0, total: 0, hits: 0, failed: 0 })
+                }}
+              >
+                {marketChoices.map(id => <option key={id} value={id}>{id.toUpperCase()}</option>)}
+              </select>
+            </div>
             {currentScreener.params.map((p) => (
               <div key={p.key} className={css.paramGroup}>
                 <label className={css.paramLabel}>{screenerParamLabel(currentScreener, p, t)}:</label>

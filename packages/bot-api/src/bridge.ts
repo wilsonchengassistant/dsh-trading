@@ -2,6 +2,7 @@
  * 行情 HTTP 桥的纯逻辑层：请求解析 → 市场服务分发 → 统一 JSON 形状。
  */
 import { instrumentFormOf } from '@dshtrading/api'
+import { SYMBOL_CATALOG, type CatalogEntry } from '@dshtrading/router/catalog'
 import type { ActiveBuySnapshot, AccountBalance, DerivativesData, DerivativesHistory, EtfRescueHistory, FundamentalsPackage, FloatChipConcentrationHistory, InstrumentAssetClass, InstrumentForm, InstrumentRef, Interval, Kline, KlineCapability, MacroCalendarEntry, MacroRateEntry, MarketDataService, NewsAggregator, NewsItem, Order, Orderbook, OrderRequest, Position, PredictionFeed, PredictionMeeting, PredictionPriceHistory, PredictionPriceHistoryRequest, SouthboundHoldingHistory, StockFundamentals, Ticker, TradeFill, TradeService, TradeTick } from '@dshtrading/api'
 import { aggregateNews as aggregateCnNews, fetchCnEtfRescue, fetchCnFundamentalsPackage, fetchFloatChipConcentration } from '@dshtrading/kit-cn'
 import { aggregateNews as aggregateHkNews, fetchHkFundamentalsPackage } from '@dshtrading/kit-hk'
@@ -267,7 +268,11 @@ export function createBridgeHost(services: {
     fetchFxRates: services.fetchFxRates, fetchEtfRescue: services.fetchEtfRescue,
     fetchFloatChipConcentration: services.fetchFloatChipConcentration,
     newsRegistry: services.newsRegistry, newsKey: services.newsKey, newsSources: services.newsSources,
-    flashFeed: services.flashFeed, macroFeed: services.macroFeed, predictionFeed: services.predictionFeed,
+    // Accessors keep feed lookups live instead of snapshotting the values at
+    // mount time (connectors can be enabled or hot-reloaded later).
+    get flashFeed() { return services.flashFeed },
+    get macroFeed() { return services.macroFeed },
+    get predictionFeed() { return services.predictionFeed },
     guiApproval: services.guiApproval,
   }
 }
@@ -515,7 +520,67 @@ export class TradingBridge {
     const cached = this.symbolsCache.getFresh(market, Date.now())
     if (cached !== undefined) return { symbols: cached }
     try {
-      const list = await service.listInstruments()
+      let list = await service.listInstruments()
+      // Some providers (e.g. Tencent HK) only implement query-based smart-suggest:
+      // a no-query universe request returns []. Fall back to curated stock codes
+      // (excluding indices such as HSI.HK) so screening can run on HK blue chips.
+      const catalog = (SYMBOL_CATALOG as Record<string, CatalogEntry[] | undefined>)[market]
+      const curated: InstrumentRef[] = Array.isArray(catalog)
+        ? catalog.filter(e => market !== 'hk' || /^\d{5}\.HK$/.test(e.symbol))
+        : []
+      if ((!Array.isArray(list) || list.length === 0) && curated.length > 0) list = curated
+      // Put watchlist rows first, then curated liquid names, so the screener's
+      // cap (default 300 of ~12.7k US symbols) covers the instruments a user
+      // actually follows instead of only alphabetical A-names. Watch-only rows
+      // such as 02800.HK are unioned into the HK universe; HK codes stored
+      // without a suffix (00700) are canonicalized to 00700.HK.
+      const watchRows: InstrumentRef[] = []
+      try {
+        const book = await this.host.watchlistStore?.list?.()
+        for (const r of book?.[market] ?? []) {
+          if (!r || typeof r.symbol !== 'string' || r.symbol.length === 0) continue
+          let sym = r.symbol.trim().toUpperCase()
+          if (market === 'hk') {
+            if (/^\d{1,5}$/.test(sym)) sym = `${sym.padStart(5, '0')}.HK`
+            if (!/^\d{5}\.HK$/.test(sym)) continue
+          }
+          watchRows.push({
+            symbol: sym,
+            ...(typeof r.name === 'string' ? { name: r.name } : {}),
+            ...(r.form !== undefined ? { form: r.form } : {}),
+            ...(r.assetClass !== undefined ? { assetClass: r.assetClass } : {}),
+          })
+        }
+      } catch { /* watchlist unavailable: keep provider/curated universe */ }
+      const base: InstrumentRef[] = Array.isArray(list) ? [...list] : []
+      const bySymbol = new Map<string, InstrumentRef>()
+      for (const item of base) bySymbol.set(String(item.symbol ?? '').toUpperCase(), item)
+      for (const row of watchRows) {
+        const key = row.symbol.toUpperCase()
+        if (bySymbol.has(key)) continue
+        bySymbol.set(key, row)
+        base.push(row)
+      }
+      const priority: InstrumentRef[] = [...watchRows, ...curated]
+      if (priority.length > 0 && base.length > 0) {
+        const ordered: InstrumentRef[] = []
+        const placed = new Set<string>()
+        for (const entry of priority) {
+          const key = String(entry.symbol ?? '').toUpperCase()
+          if (placed.has(key)) continue
+          const found = bySymbol.get(key)
+          if (found === undefined) continue
+          ordered.push(found)
+          placed.add(key)
+        }
+        for (const item of base) {
+          const key = String(item.symbol ?? '').toUpperCase()
+          if (placed.has(key)) continue
+          ordered.push(item)
+          placed.add(key)
+        }
+        list = ordered
+      }
       const symbols: SymbolInfoWire[] = Array.isArray(list) ? list.map(toSymbolInfoWire) : []
       this.symbolsCache.set(market, symbols, Date.now())
       return { symbols }

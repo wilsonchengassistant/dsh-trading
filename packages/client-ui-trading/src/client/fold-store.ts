@@ -37,16 +37,21 @@ export function createFoldStore(storageKey: string, defaultFolded: boolean): Fol
 let rightStore: FoldStore | undefined
 let leftStore: FoldStore | undefined
 
-/** 会话列（右侧栏）折叠 Store（默认折叠，优先留出首屏行情视野）。 */
+/** 手机竖屏等窄视口（宿主在 <768px 启用抽屉布局）的默认布局与桌面相反。 */
+function isPhoneLayout(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768
+}
+
+/** 会话列（右侧栏）折叠 Store（桌面默认折叠留出行情；窄屏手机默认展开，保证进入即可对话）。 */
 export function foldStore(): FoldStore {
   if (rightStore !== undefined) return rightStore
-  rightStore = createFoldStore(RIGHT_FOLD_KEY, true)
+  rightStore = createFoldStore(RIGHT_FOLD_KEY, !isPhoneLayout())
   return rightStore
 }
 
-/** 自选侧栏（左侧栏）折叠 Store（默认展开）。 */
+/** 自选侧栏（左侧栏）折叠 Store（桌面默认展开；窄屏手机默认折叠为 44px 轨道，避免遮住对话）。 */
 export function marketFoldStore(): FoldStore {
   if (leftStore !== undefined) return leftStore
-  leftStore = createFoldStore(LEFT_FOLD_KEY, false)
+  leftStore = createFoldStore(LEFT_FOLD_KEY, isPhoneLayout())
   return leftStore
 }

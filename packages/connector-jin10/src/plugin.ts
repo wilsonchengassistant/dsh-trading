@@ -13,6 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { registerToolIfAbsent } from '@dshtrading/api'
 import { resolveMarketRouter } from '@dshtrading/api/connector-kit'
+import { Agent, fetch as undiciFetch } from 'undici'
 import { DEFAULT_ENDPOINT, DEFAULT_TIMEOUT_MS, Jin10McpClient } from './mcp.js'
 import { Jin10Service } from './service.js'
 import { createJin10Tools } from './tools.js'
@@ -43,14 +44,33 @@ export function createTokenProvider(ctx: Context, tokenRef: string): () => strin
   return () => resolveMarketRouter(ctx)?.getCredential?.('jin10')?.token || process.env[tokenRef]
 }
 
+// Node 24's global fetch auto-selects address families. On networks where the
+// IPv6 AAAA candidates for mcp.jin10.com are unreachable, the happy-eyeballs
+// race can end in ETIMEDOUT even though IPv4 works. Pin this connector's HTTP
+// transport (MCP + the web flash/rates endpoints) to IPv4 via undici.
+const jin10Ipv4Agent = new Agent({ connect: { family: 4 } })
+const nativeGlobalFetch = globalThis.fetch
+const jin10Ipv4Fetch = ((input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) => {
+  // Honour a runtime replacement of global fetch (tests/instrumentation); the
+  // IPv4-pinned undici transport is the default when global fetch is native.
+  if (globalThis.fetch !== nativeGlobalFetch) return globalThis.fetch(input as unknown as RequestInfo, init as unknown as RequestInit)
+  return undiciFetch(input, { ...init, dispatcher: jin10Ipv4Agent })
+}) as unknown as typeof globalThis.fetch
+
 /** 组装取数服务（测试可直接注入 fetchImpl 的 MCP 客户端）。 */
 export function createJin10Service(ctx: Context, config: Pick<Config, 'endpoint' | 'tokenRef' | 'timeoutMs'>, overrides: { fetchImpl?: typeof globalThis.fetch } = {}): Jin10Service {
+  const fetchImpl = overrides.fetchImpl ?? jin10Ipv4Fetch
   return new Jin10Service(new Jin10McpClient({
     endpoint: config.endpoint,
     token: createTokenProvider(ctx, config.tokenRef),
     timeoutMs: config.timeoutMs,
-    ...(overrides.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
-  }))
+    fetchImpl,
+  }), {
+    // The heat-filtered flash (web-flash) and macro rates endpoints use the
+    // service's web fetch; give it the same pinned transport as the MCP client.
+    fetchImpl,
+    timeoutMs: config.timeoutMs,
+  })
 }
 
 export function apply(ctx: Context, config: Config): void {

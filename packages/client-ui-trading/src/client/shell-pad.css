@@ -62,17 +62,17 @@ div:has(> [data-shell-overlay]) > div {
       [sidebarCol, centerCol, detailsCol, overlayLayer, 拖拽手柄…]：
       1=会话浏览器（右缘）、2=对话列、3=行情（空置，QuotePane 盖）、
       4=工具详情（左缘）。overlayLayer 与手柄为 absolute，不参与轨道。 */
-div:has(> [data-shell-overlay]) > div:nth-child(1) {
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] {
   grid-column: 1;
   grid-row: 1;
 }
 
-div:has(> [data-shell-overlay]) > div:nth-child(2) {
+div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
   grid-column: 2;
   grid-row: 1;
 }
 
-div:has(> [data-shell-overlay]) > div:nth-child(3) {
+div:has(> [data-shell-overlay]) > [class*='_rightbarCol'] {
   grid-column: 4;
   grid-row: 1;
 }
@@ -109,7 +109,7 @@ div:has(> [data-shell-overlay]) {
   overflow-x: hidden !important;
 }
 
-div:has(> [data-shell-overlay]) > div:nth-child(1) {
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] {
   position: absolute !important;
   top: 0 !important;
   left: 0 !important;
@@ -120,15 +120,15 @@ div:has(> [data-shell-overlay]) > div:nth-child(1) {
 }
 
 /* 隐藏退役侧栏的常规界面，避免露出在 (0,0) */
-div:has(> [data-shell-overlay]) > div:nth-child(1) > nav,
-div:has(> [data-shell-overlay]) > div:nth-child(1) > header,
-div:has(> [data-shell-overlay]) > div:nth-child(1) > aside,
-div:has(> [data-shell-overlay]) > div:nth-child(1) > div:not(:has([aria-haspopup='dialog'])) {
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] > nav,
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] > header,
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] > aside,
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] > div:not(:has([aria-haspopup='dialog'])) {
   display: none !important;
 }
 
 /* 设置触发按钮尺寸微缩至原点，不阻碍点击也不产生偏移 */
-div:has(> [data-shell-overlay]) > div:nth-child(1) [aria-haspopup='dialog'] {
+div:has(> [data-shell-overlay]) > [class*='_sidebarCol'] [aria-haspopup='dialog'] {
   position: absolute !important;
   top: 0 !important;
   left: 0 !important;
@@ -148,7 +148,7 @@ body[data-dshtrading-chat-folded='on'] div:has(> [data-shell-overlay]) {
   --dshtrading-chat-w: 0px !important;
 }
 
-body[data-dshtrading-chat-folded='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) {
+body[data-dshtrading-chat-folded='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
   display: none !important;
 }
 
@@ -173,7 +173,7 @@ body[data-dshtrading-chat-resizing='on'] {
       （定位与宽度吃 frame 的轨道 var，见 session-rail.module.css）——
       栅格轨道零改动，QuotePane 测量不受影响。竖条时钟按钮是切换开关，
       body[data-dshtrading-tasks-open] 由 SessionRail effect 写入。 */
-body[data-dshtrading-tasks-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-tasks-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -181,7 +181,7 @@ body[data-dshtrading-tasks-open='on'] div:has(> [data-shell-overlay]) > div:nth-
       二者互斥）：钱包按钮/下单联动激活时隐去对话列直接子节点，HoldingsPanel
       （fixed，定位吃同一组轨道 var）原位覆盖。
       body[data-dshtrading-holdings-open] 由 SessionRail effect 写入。 */
-body[data-dshtrading-holdings-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-holdings-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -189,7 +189,7 @@ body[data-dshtrading-holdings-open='on'] div:has(> [data-shell-overlay]) > div:n
       stage，与定时任务/资产同款模式、三者互斥）：闪电按钮激活时隐去对话列
       直接子节点，FlashPanel（fixed，定位吃同一组轨道 var）原位覆盖。
       body[data-dshtrading-flash-open] 由 SessionRail effect 写入。 */
-body[data-dshtrading-flash-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-flash-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -212,7 +212,7 @@ body[data-dshtrading-files-open='on'] div:has(> [data-shell-overlay]) > [data-ri
   grid-column: 2 !important;
 }
 
-body[data-dshtrading-files-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-files-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -235,7 +235,7 @@ body[data-dshtrading-files-open='on'][data-dshtrading-chat-folded='on'] div:has(
       央行利率，与定时任务/资产/快讯/文件同款模式、互斥）：地球按钮激活时隐去
       对话列直接子节点，MacroPanel（fixed，定位吃同一组轨道变量）原位覆盖。
       body[data-dshtrading-macro-open] 由 SessionRail effect 写入。 */
-body[data-dshtrading-macro-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-macro-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -246,7 +246,7 @@ body[data-dshtrading-macro-open='on'] div:has(> [data-shell-overlay]) > div:nth-
       「五个覆盖面」写定，第六个页签若不在这里同步隐去对话列内容，激活时面板会与
       对话列叠着显示（新建会话路径同理，见 SessionRail 的 closeContainer）。
       body[data-dshtrading-prediction-open] 由 SessionRail effect 写入。 */
-body[data-dshtrading-prediction-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
+body[data-dshtrading-prediction-open='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > * {
   display: none !important;
 }
 
@@ -264,11 +264,11 @@ body[data-dshtrading-global-panel='on'] {
   --dshtrading-gp-h: min(820px, calc(100vh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px))));
 }
 
-body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) {
+body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
   display: flex !important;
 }
 
-body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > [data-global-panel] {
+body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > [data-global-panel] {
   display: flex !important;
   position: fixed !important;
   z-index: 850 !important;
@@ -284,4 +284,25 @@ body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nt
   box-shadow: var(--dsw-elevation-prominent, var(--dsw-futu-shadow-lg)) !important;
   overflow: hidden !important;
   --dsh-frame-top-clearance: 0px;
+}
+
+
+/* 18) 手机竖屏适配（宿主 <768px 启用抽屉布局并在 AppFrame 列前插入 drawerMask）：
+        - 列定位一律走语义类后缀（规则 2），不能数第几个子节点；
+        - 对话列宽度 = min(桌面宽度 380px, 视口 - 两侧 44px 轨道)，
+          390px 的 iPhone 竖屏得到 302px 对话区，不与两侧轨道重叠；
+          同一变量也供定时任务/资产/快讯等覆盖面板复用；
+        - 桌面拖拽手柄在触屏窄栏无意义，隐藏。 */
+@media (max-width: 767px) {
+  html body {
+    --dshtrading-chat-user-w: min(380px, calc(100vw - 88px)) !important;
+  }
+
+  body [data-dshtrading-chat-resize-handle] {
+    display: none !important;
+  }
+
+  div:has(> [data-shell-overlay]) {
+    --dshtrading-chat-w: min(380px, calc(100vw - 88px)) !important;
+  }
 }

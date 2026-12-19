@@ -8,8 +8,8 @@
  * 写 body 内联 --dshtrading-chat-user-w、shell-pad.css 规则 3 消费，
  * 本组件不参与宽度链路（d0dc77e 前曾写 body[data-dshtrading-chat]，已废）。
  *
- * 几何测量：frame（div:has(> [data-shell-overlay])，rtl 后子元素顺序
- * [会话浏览器, 对话列, 工具详情, overlayLayer]）+ 自选停靠面板，
+ * 几何测量：frame（div:has(> [data-shell-overlay])）内按语义类后缀定位
+ * 对话列（窄屏宿主会在列前插入抽屉遮罩，不能用固定子节点序号）+ 自选停靠面板，
  * ResizeObserver + resize 跟随（对话列轨道经宿主 transition 动画，
  * RO 在动画期间连续重测量）。
  */
@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { currentSessionId } from './current-session.ts'
+import { shellColumnEl } from './shell-columns.ts'
 import { MiddleStage } from './MiddleStage.tsx'
 import type { MiddleStageProps } from './MiddleStage.tsx'
 import type { Observable, SelectionState, WatchlistGroupsState, Watchlists } from './store.ts'
@@ -99,7 +100,7 @@ export function QuotePane(props: QuotePaneProps) {
       const left = dockBox !== undefined && dockBox.width > 0 ? dockBox.right : frameBox.left
 
       const chatFolded = document.body.dataset.dshtradingChatFolded === 'on'
-      const rightBox = frame.children[1]?.getBoundingClientRect()
+      const rightBox = shellColumnEl(frame, 'centerCol')?.getBoundingClientRect()
       const railBox = document.querySelector('[data-dshtrading-rail]')?.getBoundingClientRect()
       // 定时任务页签激活时面板原位覆盖对话列（轨宽不变，rightBox 测量不受
       // 影响）；仅「折叠 + 任务」组合下面板浮在市场区右缘——此时取面板左缘

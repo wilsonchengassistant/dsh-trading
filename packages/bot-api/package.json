@@ -42,6 +42,7 @@
     "@dshtrading/kit-hk": "workspace:^",
     "@dshtrading/kit-us": "workspace:^",
     "@dshtrading/knowledge": "workspace:^",
+    "@dshtrading/router": "workspace:^",
     "@dshtrading/strategies": "workspace:^",
     "@dshtrading/watchlist": "workspace:^"
   },

@@ -24,6 +24,10 @@ export function FlashPanel({ t, onClose }: FlashPanelProps) {
   const [heat, setHeat] = useState<readonly string[]>(DEFAULT_HEAT)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadingMore, setLoadingMore] = useState(false)
+  // Refresh used to call setAppliedKeyword(appliedKeyword) with the same value,
+  // which React bails out of; a tick in the effect deps makes Refresh reload and
+  // restart the poll timer even when the keyword did not change.
+  const [refreshTick, setRefreshTick] = useState(0)
   const heatKey = heat.join(',')
 
   useEffect(() => {
@@ -38,7 +42,7 @@ export function FlashPanel({ t, onClose }: FlashPanelProps) {
     void load()
     const timer = setInterval(() => { void load() }, POLL_MS)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [appliedKeyword, heatKey])
+  }, [appliedKeyword, heatKey, refreshTick])
 
   const loadMore = async (): Promise<void> => {
     if (nextCursor === undefined || loadingMore) return
@@ -75,7 +79,7 @@ export function FlashPanel({ t, onClose }: FlashPanelProps) {
           <input className={css.searchInput} value={keyword} placeholder={t('flash.searchPlaceholder')} onChange={e => setKeyword(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') setAppliedKeyword(keyword.trim()) }} />
           <button type="button" className={css.button} onClick={() => setAppliedKeyword(keyword.trim())}>{t('flash.search')}</button>
           {appliedKeyword !== '' && <button type="button" className={css.button} onClick={() => { setKeyword(''); setAppliedKeyword('') }}>{t('flash.clear')}</button>}
-          <button type="button" className={css.button} onClick={() => setAppliedKeyword(appliedKeyword)}>{t('flash.refresh')}</button>
+          <button type="button" className={css.button} onClick={() => setRefreshTick(n => n + 1)}>{t('flash.refresh')}</button>
         </div>
         {status === 'error' && <p className={css.error}>{t('flash.error')}</p>}
         {status !== 'error' && items.length === 0 && <p className={css.empty}>{t(status === 'loading' ? 'flash.loading' : 'flash.empty')}</p>}

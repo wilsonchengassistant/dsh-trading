@@ -16,12 +16,15 @@
  */
 import type { ComponentType } from 'react'
 import type { MarketLocaleKey } from './contract.ts'
+import type { SelectionState } from './store.ts'
 
 /** 视图组件收到的运行时面：t 为 dshtrading.market 词典的翻译函数。 */
 export interface StageViewProps {
   t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string
   /** 中栏当前视图 id（useSyncExternalStore 驱动的响应式值）。 */
   view: string
+  /** Live chart selection store hook; plugin views (Strategies/Screener) default their market from it. */
+  useSelection?: <TSelected>(selector: (state: SelectionState) => TSelected) => TSelected
 }
 
 /**
