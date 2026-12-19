@@ -49,6 +49,9 @@
   border-radius: var(--dsw-futu-radius-sm);
 }
 .number { width: 84px; }
+.numberInvalid { border-color: var(--dsw-futu-up); }
+.numberInvalid:focus-visible { outline-color: var(--dsw-futu-up); }
+.fieldError { color: var(--dsw-futu-up); font-size: 10px; line-height: 1.25; max-width: 132px; white-space: normal; }
 .select { min-width: 78px; }
 .options { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-top: 1px; }
 .closedOnly { display: inline-flex; align-items: center; gap: 5px; color: var(--dsw-futu-text-secondary); font-size: 11px; cursor: pointer; flex: 1; min-width: 190px; }

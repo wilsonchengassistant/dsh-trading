@@ -1,13 +1,14 @@
 /**
  * Chart signal-rule configuration popover opened from the Quote toolbar's Signals chevron.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MarketLocaleKey } from './contract.ts'
 import {
   SIGNAL_RULE_FIELDS, SIGNAL_RULE_TYPES, signalRuleLabel, signalRuleTypeLabel,
   type SignalParamValue, type SignalRule, type SignalRuleType,
 } from './signal-rules.ts'
 import type { SignalRulePatch } from './signal-rules-store.ts'
+import { cx } from './ui-kit.tsx'
 import css from './signal-settings.module.css'
 
 export interface SignalSettingsProps {
@@ -19,6 +20,86 @@ export interface SignalSettingsProps {
   onEdit(id: string, patch: SignalRulePatch): void
   onRemove(id: string): void
   onClose(): void
+}
+
+/**
+ * Buffered numeric editor for rule parameters.
+ *
+ * The input never rewrites what the user typed. Valid complete numbers commit
+ * live; an invalid draft (below minimum, above maximum, non-integer for an
+ * integer field, empty) stays visible with a red message under the box until
+ * corrected. Invalid drafts never reach the persisted rule; leaving the field
+ * or closing the panel discards only the uncommitted draft, not the last valid
+ * value in the store.
+ */
+function SignalNumberField({ value, min, max, step, integer, paramKey, inputId, t, onCommit }: {
+  value: number
+  min?: number | undefined
+  max?: number | undefined
+  step?: number | undefined
+  integer?: boolean | undefined
+  paramKey: string
+  inputId: string
+  t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string
+  onCommit(value: number): void
+}): React.JSX.Element {
+  const [draft, setDraft] = useState(() => String(value))
+  const focusedRef = useRef(false)
+
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(String(value))
+  }, [value])
+
+  let parsed: number | null = null
+  let validationKey: 'signal.error.required' | 'signal.error.integer' | 'signal.error.min' | 'signal.error.max' | null = null
+  if (draft.trim() === '') validationKey = 'signal.error.required'
+  else {
+    const candidate = Number(draft)
+    if (!Number.isFinite(candidate)) validationKey = 'signal.error.required'
+    else if (integer === true && !Number.isInteger(candidate)) validationKey = 'signal.error.integer'
+    else if (min !== undefined && candidate < min) validationKey = 'signal.error.min'
+    else if (max !== undefined && candidate > max) validationKey = 'signal.error.max'
+    else parsed = candidate
+  }
+  const errorId = `${inputId}-error`
+  const errorText = validationKey === null ? undefined
+    : t(validationKey, { min: min ?? '', max: max ?? '' })
+
+  return (
+    <>
+      <input
+        id={inputId}
+        type="number"
+        className={cx(css.number, errorText !== undefined && css.numberInvalid)}
+        value={draft}
+        data-signal-param={paramKey}
+        min={min}
+        max={max}
+        step={step}
+        aria-invalid={errorText !== undefined ? true : undefined}
+        aria-describedby={errorText !== undefined ? errorId : undefined}
+        onFocus={() => { focusedRef.current = true }}
+        onChange={e => {
+          const raw = e.target.value
+          setDraft(raw)
+          if (raw.trim() === '') return
+          const candidate = Number(raw)
+          if (!Number.isFinite(candidate)) return
+          if (integer === true && !Number.isInteger(candidate)) return
+          if (candidate < (min ?? Number.NEGATIVE_INFINITY) || candidate > (max ?? Number.POSITIVE_INFINITY)) return
+          // Only valid values reach the rule store, so previews update live.
+          onCommit(candidate)
+        }}
+        onBlur={() => {
+          focusedRef.current = false
+          // Canonical formatting for an accepted value only; invalid drafts stay untouched.
+          if (parsed !== null) setDraft(String(parsed))
+        }}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+      />
+      {errorText !== undefined && <span id={errorId} className={css.fieldError} role="alert">{errorText}</span>}
+    </>
+  )
 }
 
 export function SignalSettings({ t, rules, showSignals, onToggleSignals, onAdd, onEdit, onRemove, onClose }: SignalSettingsProps): React.JSX.Element {
@@ -90,18 +171,16 @@ export function SignalSettings({ t, rules, showSignals, onToggleSignals, onAdd, 
                     return (
                       <label key={field.key} className={css.field}>
                         <span>{t(field.labelKey)}</span>
-                        <input
-                          type="number"
-                          className={css.number}
-                          value={typeof current === 'number' ? current : ''}
-                          data-signal-param={field.key}
+                        <SignalNumberField
+                          value={typeof current === 'number' && Number.isFinite(current) ? current : 0}
+                          paramKey={field.key}
+                          inputId={`signal-${rule.id}-${field.key}`}
+                          t={t}
                           min={field.min}
                           max={field.max}
                           step={field.step}
-                          onChange={e => {
-                            const parsed = Number(e.target.value)
-                            if (e.target.value !== '' && Number.isFinite(parsed)) onEdit(rule.id, { params: { [field.key]: parsed as SignalParamValue } })
-                          }}
+                          integer={field.integer}
+                          onCommit={value => { onEdit(rule.id, { params: { [field.key]: value as SignalParamValue } }) }}
                         />
                       </label>
                     )
