@@ -65,8 +65,6 @@ const SERIES_TTL_MS = 10 * 60 * 1000
 const PRICE_POLL_MS = 8000
 const SERIES_POLL_MS = 60 * 1000
 const DAILY_FALLBACK_LIMIT = 32
-const ALL_MARKETS: readonly MarketId[] = ['crypto', 'us', 'cn', 'hk', 'futures', 'global']
-const SEARCH_MARKETS: readonly MarketId[] = ['cn', 'hk', 'us', 'crypto', 'futures', 'global']
 const EMPTY_CLOSES: readonly number[] = []
 const SORT_LABEL_KEY: Record<WatchlistSortMode, MarketLocaleKey> = { default: 'sort.default', 'pct-desc': 'sort.pctDesc', 'pct-asc': 'sort.pctAsc' }
 const PLACEHOLDER_RE = /\(A股\)|\(港股\)/ // i18n-allow: 数据源占位名匹配谓词（"xx (A股)"），非 UI 文案
@@ -106,7 +104,7 @@ export function MarketSidebar({
   const [prices, setPrices] = useState<Record<string, Ticker>>({})
   const [series, setSeries] = useState<Record<string, ReferenceSeries>>({})
   const [draft, setDraft] = useState('')
-  const [addMarket, setAddMarket] = useState<MarketId>('crypto')
+  const [addMarket, setAddMarket] = useState<MarketId>('us')
   const [formFilter, setFormFilter] = useState<'all' | InstrumentForm>('all')
   const [catalogVersion, setCatalogVersion] = useState(0)
   const [groupMenuOpen, setGroupMenuOpen] = useState(false)
@@ -127,17 +125,20 @@ export function MarketSidebar({
   useEffect(() => { reloadMarkets.current() }, [])
   useEffect(() => subscribeTradingEvents({ routing: () => reloadMarkets.current() }), [])
 
+  const availableMarkets = markets ?? []
+  const enabledMarkets = useMemo(() => availableMarkets.map(info => info.id), [markets])
+  const enabledMarketsKey = enabledMarkets.join(',')
+
   useEffect(() => {
     let cancelled = false
-    for (const m of tab === 'watch' ? ALL_MARKETS : [tab]) {
+    for (const m of tab === 'watch' ? enabledMarkets : [tab]) {
       fetchSymbols(m).then(syms => {
         if (!cancelled && syms.length > 0) { setDynamicCatalog(m, syms); setCatalogVersion(v => v + 1) }
       }).catch(() => {})
     }
     return () => { cancelled = true }
-  }, [tab])
+  }, [tab, enabledMarketsKey])
 
-  const availableMarkets = markets ?? []
   const allRows = useMemo(() => availableMarkets.flatMap(info => rowsFor(watchlists, info.id)), [markets, watchlists])
   const rows = useMemo(
     () => (activeGroupId !== null ? allRows.filter(r => r.groups?.includes(activeGroupId)) : tab === 'watch' ? allRows : rowsFor(watchlists, tab)),
@@ -177,12 +178,20 @@ export function MarketSidebar({
   const residentRows = useMemo(() => rows.filter(r => isResidentPollMarket(r.market)), [rows])
   const seriesOnDemandKeyRef = useRef('')
   const pricesOnDemandKeyRef = useRef('')
-  const addTarget: MarketId = tab === 'watch' ? addMarket : tab
+  // The add/search target cycles only through markets whose connectors are
+  // actually installed (fetchMarkets). A disabled market such as crypto must
+  // not remain selectable in the watchlist's type button or suggestions.
+  const effectiveAddMarket: MarketId | undefined = enabledMarkets.includes(addMarket) ? addMarket : enabledMarkets[0]
+  const addTarget: MarketId = tab === 'watch' ? (effectiveAddMarket ?? 'us') : tab
   const activeForm: InstrumentForm | undefined = addTarget === 'crypto' && formFilter !== 'all' ? formFilter : undefined
 
   const suggestions = useMemo(
-    () => (tab === 'watch' ? searchAllMarkets(draft, 8, activeForm) : searchSymbols(tab, draft, 8, activeForm).map(e => ({ ...e, market: tab }))),
-    [tab, draft, catalogVersion, activeForm],
+    () => (tab === 'watch'
+      // Filter client-side as well as passing the subset to the catalog: a browser tab
+      // may briefly outlive a backend reload and still hold the older 3-argument helper.
+      ? searchAllMarkets(draft, 32, activeForm, enabledMarkets).filter(e => enabledMarkets.includes(e.market)).slice(0, 8)
+      : searchSymbols(tab, draft, 8, activeForm).map(e => ({ ...e, market: tab }))),
+    [tab, draft, catalogVersion, activeForm, enabledMarketsKey],
   )
 
   useEffect(() => {
@@ -190,7 +199,7 @@ export function MarketSidebar({
     if (raw.length < 1) return
     let cancelled = false
     const timer = setTimeout(() => {
-      for (const m of tab === 'watch' ? SEARCH_MARKETS : [tab]) {
+      for (const m of tab === 'watch' ? enabledMarkets : [tab]) {
         fetchSymbols(m, raw).then(items => {
           if (cancelled || items.length === 0) return
           const valid = items.filter(it => it.symbol && it.name && !PLACEHOLDER_RE.test(it.name) && (activeForm === undefined || entryForm(it) === activeForm))
@@ -199,7 +208,7 @@ export function MarketSidebar({
       }
     }, 200)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [draft, tab, activeForm])
+  }, [draft, tab, activeForm, enabledMarketsKey])
 
   usePoll(async () => {
     const onDemand = seriesOnDemandKeyRef.current !== rowsKey
@@ -457,9 +466,20 @@ export function MarketSidebar({
         }}
       >
         {tab === 'watch' && (
-          <button type="button" className={css.addMarketToggle} title={t('sidebar.addMarketHint')} onClick={() => setAddMarket(ALL_MARKETS[(ALL_MARKETS.indexOf(addMarket) + 1) % ALL_MARKETS.length] ?? 'crypto')}>
-            {t(MARKET_TAB_KEY[addMarket])}
-          </button>
+          effectiveAddMarket !== undefined && (
+            <button
+              type="button"
+              className={css.addMarketToggle}
+              data-add-market={effectiveAddMarket}
+              title={t('sidebar.addMarketHint')}
+              onClick={() => {
+                const next = enabledMarkets[(enabledMarkets.indexOf(effectiveAddMarket) + 1) % enabledMarkets.length]
+                if (next !== undefined) setAddMarket(next)
+              }}
+            >
+              {t(MARKET_TAB_KEY[effectiveAddMarket])}
+            </button>
+          )
         )}
         {addTarget === 'crypto' && (
           <button

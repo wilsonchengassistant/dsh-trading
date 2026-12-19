@@ -7,11 +7,12 @@
  * 中栏 tab。同一时刻仅挂载活动视图（切换即卸载，图表态由 store/localStorage
  * 承接，后台视图零渲染开销）。
  */
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ComponentType } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { readJson, writeJson } from './store.ts'
 import { MULTI_QUOTE_STAGE_VIEW_ID, RESERVED_STAGE_VIEW_ID, stageViews } from './stage-views.ts'
+import { STAGE_VIEW_REQUEST_EVENT } from './stage-navigation.ts'
 import { QuoteStage, type QuoteStageProps } from './QuoteStage.tsx'
 import { MultiQuoteStage } from './MultiQuoteStage.tsx'
 import type { MarketLocaleKey } from './contract.ts'
@@ -91,6 +92,20 @@ export function MiddleStage({
     setView(next)
     writeStageView(next)
   }
+
+  // Other shell overlays (the left watchlist) can request a stage view. Selecting
+  // an instrument there emits this request so the center returns to Quote even
+  // when Strategies/Knowledge was the active tab.
+  useEffect(() => {
+    const onRequest = (event: Event): void => {
+      const requested = (event as CustomEvent<unknown>).detail
+      if (typeof requested !== 'string' || !isRegisteredView(requested)) return
+      setView(requested)
+      writeStageView(requested)
+    }
+    window.addEventListener(STAGE_VIEW_REQUEST_EVENT, onRequest)
+    return () => { window.removeEventListener(STAGE_VIEW_REQUEST_EVENT, onRequest) }
+  }, [])
 
   const openSingleQuote = (instrument: Instrument): void => {
     selectInstrument?.(instrument)

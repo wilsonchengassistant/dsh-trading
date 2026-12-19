@@ -5,6 +5,23 @@
   border-right: 1px solid var(--dsw-futu-border-default); overflow: hidden;
 }
 .dock[data-folded='true'] { width: 44px; }
+/* Right-edge drag strip for the expanded watchlist. Sits inside the dock so the
+   hit area is never clipped by overflow:hidden; the visible line appears on
+   hover/focus/drag only. */
+.resizeHandle {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 9px; z-index: 6;
+  cursor: col-resize; touch-action: none; background: transparent;
+}
+.resizeHandle:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: -2px; }
+.resizeHandle::after {
+  content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: 2px;
+  background: transparent; transition: background-color 120ms ease;
+}
+.resizeHandle:hover::after, .resizeHandle:focus-visible::after,
+body[data-dshtrading-market-resizing='on'] .resizeHandle::after { background: var(--dsw-futu-border-active); }
+body[data-dshtrading-market-resizing='on'] { cursor: col-resize; user-select: none; }
+/* Phones use the watchlist as a temporary drawer; keep that surface drag-free. */
+@media (max-width: 767px) { .resizeHandle { display: none; } }
 .rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; height: 100%; box-sizing: border-box; }
 .railButton {
   appearance: none; border: none; background: transparent; color: var(--dsw-futu-text-secondary);
@@ -24,4 +41,4 @@
 }
 .badgeDot[data-status='updating'] { background: var(--dsw-futu-accent); }
 .badgeDot[data-status='ready'] { background: var(--dsw-futu-down); }
-@media (prefers-reduced-motion: reduce) { .railButton { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .railButton { transition: none; } .resizeHandle::after { transition: none; } }

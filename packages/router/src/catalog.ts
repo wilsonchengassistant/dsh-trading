@@ -181,5 +181,6 @@ function queryMarkets<T>(markets: readonly CatalogMarket[], query: string, limit
 export const searchSymbols = (market: CatalogMarket, query: string, limit = 8, form?: InstrumentForm): CatalogEntry[] =>
   queryMarkets([market], query, limit, form, e => e)
 
-export const searchAllMarkets = (query: string, limit = 8, form?: InstrumentForm): Suggestion[] =>
-  queryMarkets(ALL_MARKETS, query, limit, form, (e, market) => ({ ...e, market }))
+/** Search several markets; callers with only a subset installed (e.g. US+HK) pass that list explicitly. */
+export const searchAllMarkets = (query: string, limit = 8, form?: InstrumentForm, markets: readonly CatalogMarket[] = ALL_MARKETS): Suggestion[] =>
+  queryMarkets(markets, query, limit, form, (e, market) => ({ ...e, market }))

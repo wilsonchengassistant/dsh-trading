@@ -1,12 +1,13 @@
 /**
  * Left docked watchlist container (expanded MarketSidebar or 44px folded rail) + update badge sync.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { MarketSidebar, type MarketSidebarProps } from './MarketSidebar.tsx'
 import type { FoldStore } from './fold-store.ts'
 import { IconFoldPanel, IconQuotes, IconSettings, IconUpdate, IconWatchlist } from './icons.tsx'
 import { fetchUpdateBadge, type UpdateBadgeState, type UpdateBadgeStatus } from './api.ts'
+import { clampMarketWidth, MARKET_WIDTH_DEFAULT, MARKET_WIDTH_MAX, MARKET_WIDTH_MIN, marketWidthStore } from './market-width-store.ts'
 import { shellColumnEl } from './shell-columns.ts'
 import type { Observable, SelectionState, WatchlistGroupOpResult, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { Instrument, MarketId } from './types.ts'
@@ -42,8 +43,59 @@ export function MarketDock(props: MarketDockProps) {
   const { t, useMarketFolded, toggleFold, openSettings } = props
   const folded = useMarketFolded(v => v)
   const [left, setLeft] = useState(0)
+  const [width, setWidth] = useState(() => marketWidthStore().getSnapshot())
+  const widthRef = useRef(width)
+  const lastResizeDownRef = useRef<{ time: number; x: number } | null>(null)
   const [updateBadge, setUpdateBadge] = useState<UpdateBadgeState>({ status: 'idle', available: false })
   const openUpdater = (): void => { window.dispatchEvent(new CustomEvent('dshtrading-updater-open')) }
+
+  const applyWidth = (next: number, persist: boolean): void => {
+    const clamped = clampMarketWidth(next)
+    widthRef.current = clamped
+    setWidth(clamped)
+    if (persist) marketWidthStore().set(clamped)
+  }
+
+  useEffect(() => () => { delete document.body.dataset.dshtradingMarketResizing }, [])
+
+  const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    // Pointer capture + rapid drags can suppress the browser's native dblclick;
+    // recognize a second press on the same spot ourselves for the reset gesture.
+    const now = Date.now()
+    const previous = lastResizeDownRef.current
+    if (previous !== null && now - previous.time < 400 && Math.abs(e.clientX - previous.x) <= 6) {
+      lastResizeDownRef.current = null
+      applyWidth(MARKET_WIDTH_DEFAULT, true)
+      return
+    }
+    lastResizeDownRef.current = { time: now, x: e.clientX }
+    const handle = e.currentTarget
+    const startX = e.clientX
+    const startWidth = widthRef.current
+    handle.setPointerCapture(e.pointerId)
+    document.body.dataset.dshtradingMarketResizing = 'on'
+    const finish = (finalWidth: number): void => {
+      handle.removeEventListener('pointermove', onMove)
+      handle.removeEventListener('pointerup', onUp)
+      handle.removeEventListener('pointercancel', onCancel)
+      delete document.body.dataset.dshtradingMarketResizing
+      applyWidth(finalWidth, true)
+    }
+    const onMove = (m: PointerEvent): void => { applyWidth(startWidth + (m.clientX - startX), false) }
+    const onUp = (u: PointerEvent): void => { finish(startWidth + (u.clientX - startX)) }
+    const onCancel = (): void => { finish(widthRef.current) }
+    handle.addEventListener('pointermove', onMove)
+    handle.addEventListener('pointerup', onUp)
+    handle.addEventListener('pointercancel', onCancel)
+  }
+
+  const onResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    const delta = (e.shiftKey ? 40 : 16) * (e.key === 'ArrowLeft' ? -1 : 1)
+    applyWidth(widthRef.current + delta, true)
+  }
 
   useEffect(() => {
     document.body.dataset.dshtradingMarketFolded = folded ? 'on' : 'off'
@@ -104,7 +156,23 @@ export function MarketDock(props: MarketDockProps) {
   const relaunchFn = typeof desktopApi?.relaunch === 'function' ? () => desktopApi.relaunch?.() : undefined
 
   return (
-    <div className={css.dock} data-dshtrading-market-dock="" data-folded={folded ? 'true' : undefined} style={{ left }}>
+    <div className={css.dock} data-dshtrading-market-dock="" data-folded={folded ? 'true' : undefined} style={{ left, ...(folded ? {} : { width }) }}>
+      {!folded && (
+        <div
+          className={css.resizeHandle}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('sidebar.resize')}
+          aria-valuemin={MARKET_WIDTH_MIN}
+          aria-valuemax={MARKET_WIDTH_MAX}
+          aria-valuenow={width}
+          tabIndex={0}
+          data-dshtrading-market-resize-handle=""
+          onPointerDown={onResizePointerDown}
+          onDoubleClick={() => { applyWidth(MARKET_WIDTH_DEFAULT, true) }}
+          onKeyDown={onResizeKeyDown}
+        />
+      )}
       {folded ? (
         <div className={css.rail} role="toolbar" aria-orientation="vertical">
           <button type="button" className={css.railButton} aria-label={t('sidebar.expand')} title={t('sidebar.expand')} onClick={toggleFold}><IconFoldPanel size={16} /></button>

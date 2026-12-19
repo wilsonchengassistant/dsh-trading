@@ -12,7 +12,8 @@ import { createSelectionStore, createWatchlistGroupsStore, createWatchlistSortSt
 import { createChartStateStore } from './chart-state.ts'
 import { indicators, unmarkCustomIndicator } from './indicator-registry.ts'
 import { customIndicatorLoader } from './indicator-load.ts'
-import { stageViews } from './stage-views.ts'
+import { RESERVED_STAGE_VIEW_ID, stageViews } from './stage-views.ts'
+import { requestStageView } from './stage-navigation.ts'
 import { createTradingBridgeService, deleteCustomIndicator, subscribeTradingBridgeReady, subscribeTradingEvents } from './api.ts'
 import { OrderCard, WatchlistChipCard } from './toolview.tsx'
 import { MarketDock } from './MarketDock.tsx'
@@ -121,7 +122,12 @@ export function apply(ctx: ClientContext): void {
       hooks: { selection, watchlists, marketFolded, groups: watchlistGroups, sortPrefs: watchlistSort },
       addInstrument: (m: MarketId, inst: Instrument) => watchlists.add(m, inst),
       removeInstrument: (m: MarketId, sym: string) => watchlists.remove(m, sym),
-      selectInstrument: (inst: Instrument) => selection.select(inst),
+      selectInstrument: (inst: Instrument) => {
+        selection.select(inst)
+        // Picking a stock from the watchlist always brings the middle stage back
+        // to its Quote tab (Strategies/Knowledge/Multi-Chart may be active).
+        requestStageView(RESERVED_STAGE_VIEW_ID)
+      },
       toggleFold: toggleMarketFold,
       openSettings,
       createGroup: (name: string) => watchlistGroups.create(name),
