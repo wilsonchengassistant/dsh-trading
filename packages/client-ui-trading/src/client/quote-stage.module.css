@@ -64,6 +64,9 @@
 
 .toolbarActions { position: relative; margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .indicatorAnchor { position: relative; }
+.signalAnchor { position: relative; display: inline-flex; align-items: center; }
+.signalToggle { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.signalChevron { margin-left: -1px; padding: 2px 5px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .pickerButton {
   appearance: none; border: 1px solid var(--dsw-futu-border-default); background: var(--dsw-futu-bg-surface);
   color: var(--dsw-futu-text-primary); display: inline-flex; align-items: center; gap: 5px;

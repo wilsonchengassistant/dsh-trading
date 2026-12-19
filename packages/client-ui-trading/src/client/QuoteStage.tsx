@@ -25,7 +25,7 @@ import { readoutItems } from './indicator-readout.ts'
 import {
   KDAS_ID, KDAS_MENU_TARGET, formatKdasDay, kdasAnchorSourceDay, kdasOutputKey, kdasSlots, utcDayNum, openKdasContextMenu,
 } from './kdas-menu.ts'
-import { IconIndicators } from './icons.tsx'
+import { IconChevronDown, IconIndicators } from './icons.tsx'
 import type { MarketLocaleKey } from './contract.ts'
 import {
   INTRADAY_INTERVALS, changePercent, directionColor, fmtChange, fmtClock, fmtCompact, fmtPercent, fmtPrice, scaleLocaleOf,
@@ -56,6 +56,9 @@ import { MARKET_INDICES, getMarketSessionStatus, type MarketIndexDef } from './m
 import { restoreFormingBar, withTickerBar, type TickerSnapshot } from './ticker-bar.ts'
 import { usePoll } from './usePoll.ts'
 import { residentPollMs } from './quote-budget.ts'
+import { SignalSettings } from './SignalSettings.tsx'
+import { evaluateSignalRules, isLastBarForming } from './signal-rules.ts'
+import { signalRulesStore } from './signal-rules-store.ts'
 import { intradayCandidates, intradayRequest } from './intraday-series.ts'
 import { MARKET_TIMEZONE, marketLocalDay } from './market-time.ts'
 import {
@@ -66,7 +69,7 @@ import { MarkerTooltip } from './MarkerTooltip.tsx'
 import { createMarkerStateStore } from './marker-state.ts'
 import { isAnnouncementSource } from './news-source.ts'
 import { INTERVAL_LOCALE_KEY, deriveFiveDaySlice, resolveDisplayName } from './chart-shared.ts'
-import { readBoolFlag, useEscapeKey, writeBoolFlag } from './ui-kit.tsx'
+import { cx, readBoolFlag, useEscapeKey, writeBoolFlag } from './ui-kit.tsx'
 import css from './quote-stage.module.css'
 
 const INTERVAL_KEY_PREFIX = 'dshtrading.interval.'
@@ -90,7 +93,6 @@ const RATIO_TIER_KEY: Record<FiveDayTier, MarketLocaleKey> = {
   lt1: 'volumeRatio.tier.lt1', lt2: 'volumeRatio.tier.lt2', lt3: 'volumeRatio.tier.lt3',
   gte3: 'volumeRatio.tier.gte3', baseline: 'volumeRatio.tier.baseline', noPrior: 'volumeRatio.tier.noPrior',
 }
-const CURRENCY_SYMBOL: Record<MarketId, string> = { cn: '¥', hk: 'HK$', us: '$', crypto: '$', futures: '¥', global: '$' }
 const VALID_MARKETS = new Set<string>(['crypto', 'us', 'cn', 'hk', 'futures', 'global'])
 const TAB_WRAP_STYLE = { flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' as const }
 
@@ -282,6 +284,9 @@ export function QuoteStage({
   const [newsUnavailable, setNewsUnavailable] = useState<string[]>([])
   const [markerStore] = useState(() => createMarkerStateStore())
   const markerState = useSyncExternalStore(markerStore.subscribe, markerStore.getSnapshot)
+  const [signalStore] = useState(() => signalRulesStore())
+  const signalRules = useSyncExternalStore(signalStore.subscribe, signalStore.getSnapshot)
+  const [signalPanelOpen, setSignalPanelOpen] = useState(false)
   const [markerHover, setMarkerHover] = useState<MarkerHoverInfo | null>(null)
   const [indexTickers, setIndexTickers] = useState<Record<string, Ticker>>({})
   const indexDefs = MARKET_INDICES[activeMarket] ?? []
@@ -512,6 +517,7 @@ export function QuoteStage({
 
   const closeRangeMode = useCallback(() => { setRangeMode(false); setRangeSelection(null) }, [])
   useEscapeKey(rangeMode, closeRangeMode)
+  useEscapeKey(signalPanelOpen, () => { setSignalPanelOpen(false) })
 
   const [fiveDayDays, setFiveDayDays] = useState<number>(FIVE_DAY_DEFAULT_DAYS)
   const stepFiveDayDays = useCallback((delta: -1 | 1): void => { setFiveDayDays(c => clampFiveDayDays(c + delta)) }, [])
@@ -668,28 +674,19 @@ export function QuoteStage({
   }, [rosterVersion, market, isIntradayView])
 
   const signalMarkers = useMemo<readonly ChartSignalMarkerInput[] | undefined>(() => {
-    if (bars.length < 30) return undefined
-    const cur = CURRENCY_SYMBOL[activeMarket]
-    const k12 = 2 / 13
-    const k26 = 2 / 27
-    let ema12 = bars[0]?.close ?? 0
-    let ema26 = ema12
-    const signals: ChartSignalMarkerInput[] = []
-    let prevDiff: number | null = null
-    for (let i = 0; i < bars.length; i++) {
-      const bar = bars[i]
-      if (!bar) continue
-      ema12 = bar.close * k12 + ema12 * (1 - k12)
-      ema26 = bar.close * k26 + ema26 * (1 - k26)
-      const diff = ema12 - ema26
-      if (i >= 26 && prevDiff !== null) {
-        if (prevDiff <= 0 && diff > 0) signals.push({ time: bar.time, action: 'entry', price: bar.close, reason: t('marker.signal.entryReason', { cur, price: fmtPrice(bar.close) }) })
-        else if (prevDiff >= 0 && diff < 0) signals.push({ time: bar.time, action: 'exit', price: bar.close, reason: t('marker.signal.exitReason', { cur, price: fmtPrice(bar.close) }) })
-      }
-      prevDiff = diff
-    }
-    return signals.length > 0 ? signals : undefined
-  }, [bars, t, activeMarket])
+    if (!markerState.showSignals || seriesKlines === null || seriesKlines.length === 0 || signalRules.length === 0) return undefined
+    const events = evaluateSignalRules({
+      bars: seriesKlines,
+      rules: signalRules,
+      registry: indicators,
+      t,
+      market,
+      symbol,
+      formingLastBar: isLastBarForming(seriesKlines, Date.now()),
+    })
+    if (events.length === 0) return undefined
+    return events.map(event => ({ time: event.time, action: event.action, price: event.price, reason: event.reason, color: event.color }))
+  }, [markerState.showSignals, seriesKlines, signalRules, rosterVersion, market, symbol, t])
 
   const knowledgeMarkers = useMemo(() => aggregateKnowledgeMarkers(newsItems, bars, t), [newsItems, bars, t])
 
@@ -729,7 +726,6 @@ export function QuoteStage({
   const toolbarToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
     { key: 'trade.toggle', active: tradeDeskOpen, onClick: () => setTradeDeskOpen(o => { writeBoolFlag(TRADE_DESK_OPEN_KEY, !o); return !o }) },
     { key: 'orderbook.toggle', active: orderbookOpen, onClick: () => setOrderbookOpen(o => { writeBoolFlag(ORDERBOOK_OPEN_KEY, !o); return !o }) },
-    { key: 'marker.signal.toggle', active: markerState.showSignals, title: 'marker.signal.toggleTitle', onClick: () => markerStore.toggleSignals() },
     { key: 'marker.knowledge.toggle', active: markerState.showKnowledgeEvents, title: 'marker.knowledge.toggleTitle', onClick: () => markerStore.toggleKnowledgeEvents() },
     { key: 'quote.rangeStats', active: rangeMode, title: 'quote.rangeStatsHint', onClick: () => setRangeMode(o => { if (o) setRangeSelection(null); return !o }) },
   ]
@@ -801,7 +797,57 @@ export function QuoteStage({
             ))}
           </div>
           <div className={css.toolbarActions}>
-            {toolbarToggles.map(btn => (
+            {toolbarToggles.slice(0, 2).map(btn => (
+              <button
+                key={btn.key}
+                type="button"
+                className={css.pickerButton}
+                data-active={btn.active ? 'true' : undefined}
+                aria-pressed={btn.active}
+                title={btn.title ? t(btn.title) : undefined}
+                onClick={btn.onClick}
+              >
+                {t(btn.key)}
+              </button>
+            ))}
+            <div className={css.signalAnchor}>
+              <button
+                type="button"
+                className={cx(css.pickerButton, css.signalToggle)}
+                data-active={markerState.showSignals ? 'true' : undefined}
+                aria-pressed={markerState.showSignals}
+                title={t('marker.signal.toggleTitle')}
+                data-dshtrading-signals-toggle=""
+                onClick={() => { markerStore.toggleSignals() }}
+              >
+                {t('marker.signal.toggle')}
+              </button>
+              <button
+                type="button"
+                className={cx(css.pickerButton, css.signalChevron)}
+                aria-label={t('signal.configure')}
+                title={t('signal.configure')}
+                aria-expanded={signalPanelOpen}
+                aria-haspopup="dialog"
+                data-dshtrading-signals-config=""
+                onClick={() => { setSignalPanelOpen(o => { const next = !o; if (next) setPickerOpen(false); return next }) }}
+              >
+                <IconChevronDown size={10} />
+              </button>
+              {signalPanelOpen && (
+                <SignalSettings
+                  t={t}
+                  rules={signalRules}
+                  showSignals={markerState.showSignals}
+                  onToggleSignals={() => { markerStore.toggleSignals() }}
+                  onAdd={type => { signalStore.add(type) }}
+                  onEdit={(id, patch) => { signalStore.edit(id, patch) }}
+                  onRemove={id => { signalStore.remove(id) }}
+                  onClose={() => { setSignalPanelOpen(false) }}
+                />
+              )}
+            </div>
+            {toolbarToggles.slice(2).map(btn => (
               <button
                 key={btn.key}
                 type="button"
@@ -820,7 +866,7 @@ export function QuoteStage({
                 className={css.pickerButton}
                 aria-expanded={pickerOpen}
                 aria-haspopup="dialog"
-                onClick={() => setPickerOpen(o => !o)}
+                onClick={() => { setPickerOpen(o => { const next = !o; if (next) setSignalPanelOpen(false); return next }) }}
               >
                 <IconIndicators size={13} />
                 {t('indicator.picker')}

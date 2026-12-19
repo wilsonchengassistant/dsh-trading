@@ -54,6 +54,8 @@ export interface ChartSignalMarkerInput {
   readonly action: 'entry' | 'exit'
   readonly price: number
   readonly reason: string
+  /** Rule-specific arrow colour; omission keeps the legacy green/red palette. */
+  readonly color?: string | undefined
 }
 
 export interface ChartKnowledgeMarkerInput {
@@ -877,7 +879,13 @@ export function collectChartMarkers(input: {
   for (const s of signalMarkers ?? []) {
     const t = toUnixSec(s.time)
     const entry = s.action === 'entry'
-    markers.push({ time: t, position: entry ? 'belowBar' : 'aboveBar', color: entry ? '#22c55e' : '#ef4444', shape: entry ? 'arrowUp' : 'arrowDown', text: entry ? (markerTexts?.entry ?? 'Buy') : (markerTexts?.exit ?? 'Sell') })
+    markers.push({
+      time: t,
+      position: entry ? 'belowBar' : 'aboveBar',
+      color: s.color ?? (entry ? '#22c55e' : '#ef4444'),
+      shape: entry ? 'arrowUp' : 'arrowDown',
+      text: entry ? (markerTexts?.entry ?? 'Buy') : (markerTexts?.exit ?? 'Sell'),
+    })
     meta.push({ index: indexOfTime.get(t as number) ?? -1, signal: s })
   }
 
