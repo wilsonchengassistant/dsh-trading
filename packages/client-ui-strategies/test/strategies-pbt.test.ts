@@ -77,10 +77,10 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
     )
   })
 
-  it('user: backtest kline cap stays within OKX 300-bar ceiling and every paradigm produces finite equity on 300 bars (BUG-039)', async () => {
-    // Given: arbitrary 300-bar OHLCV series and all built-in strategy paradigms
-    expect(BACKTEST_KLINE_LIMIT).toBeLessThanOrEqual(300)
-    expect(BACKTEST_KLINE_LIMIT).toBeGreaterThanOrEqual(250)
+  it('user: backtest kline cap gives multi-year headroom (<=800 bars) and every paradigm produces finite equity (BUG-039)', async () => {
+    // Given: arbitrary BACKTEST_KLINE_LIMIT-bar OHLCV series and all built-in strategy paradigms
+    expect(BACKTEST_KLINE_LIMIT).toBeLessThanOrEqual(800)
+    expect(BACKTEST_KLINE_LIMIT).toBeGreaterThanOrEqual(500)
     expect(SCAN_KLINE_LIMIT).toBeGreaterThanOrEqual(500)
 
     const seriesGen = gen.record({
@@ -89,7 +89,7 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
       drift: gen.float(-0.2, 0.5),
       paradigmIdx: gen.int(0, strategyParadigms.length - 1),
     })
-    // When/Then: every sampled paradigm backtests cleanly on 300 bars with zero NaN equity points
+    // When/Then: every sampled paradigm backtests cleanly on BACKTEST_KLINE_LIMIT bars with zero NaN equity points
     assertProperty(
       seriesGen,
       ({ basePrice, amp, drift, paradigmIdx }) => {
@@ -104,7 +104,7 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
       { seed: 7039, runs: 40 },
     )
 
-    // Also verify StrategyView's Run Backtest button calls fetchKlines with limit <= 300
+    // Also verify StrategyView's Run Backtest button calls fetchKlines with limit <= 800
     await assertAsyncProperty(
       gen.record({
         market: gen.constantFrom('crypto', 'us', 'cn'),
@@ -133,7 +133,7 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
         if (numInput) fireEvent.change(numInput, { target: { value: '20' } })
         fireEvent.click(getByRole('button', { name: zh['sv.run'] }))
         await waitFor(() => { expect(requestedLimits.length).toBeGreaterThan(0) })
-        expect(requestedLimits.every((lim) => lim > 0 && lim <= 300)).toBe(true)
+        expect(requestedLimits.every((lim) => lim > 0 && lim <= 800)).toBe(true)
         fireEvent.click(getByRole('tab', { name: zh['sv.horizon.swing'] }))
         fireEvent.click(getByRole('tab', { name: zh['sv.horizon.long'] }))
         fireEvent.click(getByRole('tab', { name: zh['sv.horizon.short'] }))

@@ -43,8 +43,8 @@ interface StrategyStateStored {
 const STRATEGY_STORE_KEY = 'dshtrading.strategy.v1'
 const DEFAULT_STORED: StrategyStateStored = { strategyId: 'donchian-breakout', paramsMap: {}, horizon: 'short' }
 
-/** Daily kline bar cap aligned with OKX single-call 300-bar limit while covering 250-bar long strategies. */
-export const BACKTEST_KLINE_LIMIT = 300
+/** Daily kline bar cap: pulls ~3y on US (Yahoo ~753 bars) and full 800 bars on HK (Tencent max), giving 200/250-bar strategies ~2y+ of active evaluation. */
+export const BACKTEST_KLINE_LIMIT = 800
 
 const fmtPct = (val: number, plus = false): string =>
   Number.isFinite(val) ? `${val > 0 && plus ? '+' : ''}${val.toFixed(2)}%` : '--'
