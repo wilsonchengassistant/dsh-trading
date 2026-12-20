@@ -184,7 +184,7 @@ describe('SignalSettings Rules / Strategy mode switch', () => {
     expect(container.querySelector('[data-signal-rule]')).not.toBeNull()
   })
 
-  it('user: sees Price and P/L rounded to 2 decimal places in MarkerTooltip', () => {
+  it('user: sees Price rounded to 2 decimal places and Return % without misleading dollar P/L in MarkerTooltip', () => {
     const view = render(
       <MarkerTooltip
         x={40}
@@ -203,7 +203,8 @@ describe('SignalSettings Rules / Strategy mode switch', () => {
     )
     expect(view.container.textContent).toContain('311.56')
     expect(view.container.textContent).not.toContain('311.55999755859375')
-    expect(view.container.textContent).toContain('-3,260.32')
     expect(view.container.textContent).toContain('-5.21%')
+    expect(view.container.textContent).not.toContain('3,260.32')
+    expect(view.container.textContent).not.toContain(en['tooltip.label.profit'])
   })
 })

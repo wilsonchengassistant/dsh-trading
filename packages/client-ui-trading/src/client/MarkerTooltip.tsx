@@ -52,7 +52,7 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, i
   if (!signal && !indicator && !knowledge) return null
 
   const tooltipWidth = 280
-  const estimatedHeight = indicator !== undefined ? 64 + (indicator.rows?.length ?? 0) * 24 : signal?.trade !== undefined ? 230 : 150
+  const estimatedHeight = indicator !== undefined ? 64 + (indicator.rows?.length ?? 0) * 24 : signal?.trade !== undefined ? 205 : 150
   const gap = 12
   const left = Math.max(0, x + gap + tooltipWidth > containerWidth ? x - gap - tooltipWidth : x + gap)
   const top = Math.max(0, y + gap + estimatedHeight > containerHeight ? y - gap - estimatedHeight : y + gap)
@@ -74,12 +74,6 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, i
                 <span className={css.label}>{t('tooltip.label.return')}</span>
                 <span className={cx(css.value, signal.trade.returnPercent >= 0 ? css.profit : css.loss)}>
                   {signal.trade.returnPercent > 0 ? '+' : ''}{signal.trade.returnPercent.toFixed(2)}%
-                </span>
-              </div>
-              <div className={css.row}>
-                <span className={css.label}>{t('tooltip.label.profit')}</span>
-                <span className={cx(css.value, signal.trade.profit >= 0 ? css.profit : css.loss)}>
-                  {signal.trade.profit > 0 ? '+' : ''}{fmtMoney(signal.trade.profit)}
                 </span>
               </div>
               <div className={css.row}>
