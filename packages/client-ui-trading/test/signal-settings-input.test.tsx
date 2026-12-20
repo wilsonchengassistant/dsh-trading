@@ -11,6 +11,8 @@ import type { MarketLocaleKey } from '../src/client/contract.ts'
 import { en } from '../src/client/locales.ts'
 import { SignalSettings } from '../src/client/SignalSettings.tsx'
 import { createSignalRulesStore, type SignalRulesStore } from '../src/client/signal-rules-store.ts'
+import { DEFAULT_SIGNAL_CONFIG } from '../src/client/signal-strategy-store.ts'
+import { strategyParadigms } from '@dshtrading/strategies'
 
 afterEach(() => { cleanup() })
 
@@ -25,12 +27,20 @@ function Harness({ store }: { store: SignalRulesStore }): React.JSX.Element {
   return (
     <SignalSettings
       t={t}
+      mode="rules"
+      onModeChange={() => {}}
       rules={rules}
       showSignals
       onToggleSignals={() => {}}
       onAdd={() => {}}
       onEdit={(id, patch) => { store.edit(id, patch) }}
       onRemove={() => {}}
+      strategies={strategyParadigms}
+      strategyConfig={DEFAULT_SIGNAL_CONFIG}
+      strategyEval={null}
+      chartInterval="1d"
+      barCount={300}
+      onApplyStrategy={() => {}}
       onClose={() => {}}
     />
   )

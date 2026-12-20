@@ -27,7 +27,7 @@ let urls: string[] = []
 let oneDaySeries: (call: number) => readonly Kline[] = () => []
 let oneDayCalls = 0
 
-const oneDayRequests = (): string[] => urls.filter(url => url.includes('interval=1d&limit=750'))
+const oneDayRequests = (): string[] => urls.filter(url => url.includes('interval=1d&limit=800'))
 
 const bar = (openTime: number, close: number): Kline => ({ openTime, open: close, high: close, low: close, close, volume: 1, closeTime: openTime + 86_400_000 })
 

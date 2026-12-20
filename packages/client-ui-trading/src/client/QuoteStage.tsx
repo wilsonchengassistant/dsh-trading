@@ -7,8 +7,13 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import {
   BridgeError, fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
-  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchFloatChipConcentration, fetchNews, type ClientNewsItem, type TradeRowsReason,
+  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchFloatChipConcentration, fetchNews, fetchCustomStrategies, fetchStrategyTombstones, subscribeTradingEvents,
+  type ClientNewsItem, type TradeRowsReason,
 } from './api.ts'
+import {
+  applyStrategyManagement, strategyParadigms, validateCustomStrategy,
+  type CustomStrategyRecord, type StrategyDefinition,
+} from '@dshtrading/strategies'
 import { setHoldingsPanelOpen } from './holdings-store.ts'
 import { tradeModeStore, writeTradeMode } from './trade-mode-store.ts'
 import { createOrderIntentTracker, submitGuiOrder, type GuiApprovalContextProps, type OrderIntentTracker } from './gui-approval.ts'
@@ -59,6 +64,8 @@ import { residentPollMs } from './quote-budget.ts'
 import { SignalSettings } from './SignalSettings.tsx'
 import { evaluateSignalRules, isLastBarForming } from './signal-rules.ts'
 import { signalRulesStore } from './signal-rules-store.ts'
+import { signalConfigStore } from './signal-strategy-store.ts'
+import { evaluateStrategySignals, evaluateStrategySignalsSync, type StrategySignalEvaluation } from './signal-strategy-eval.ts'
 import { intradayCandidates, intradayRequest } from './intraday-series.ts'
 import { MARKET_TIMEZONE, marketLocalDay } from './market-time.ts'
 import {
@@ -83,7 +90,7 @@ const DERIVATIVES_HISTORY_POLL_MS = 300000
 const ORDERBOOK_POLL_MS = 4000
 const TRADE_DESK_POLL_MS = 15000
 const NEWS_POLL_MS = 60000
-const DAILY_LIMIT = 750
+const DAILY_LIMIT = 800
 const klineLimit = (market: MarketId): number => (market === 'crypto' ? 300 : 500)
 const TERMINAL_INTRADAY_CODES = new Set(['TRADING_SYMBOL_NOT_FOUND', 'TRADING_UNSUPPORTED_SYMBOL', 'TRADING_RATE_LIMITED'])
 const isTerminalIntradayError = (error: unknown): boolean =>
@@ -286,7 +293,45 @@ export function QuoteStage({
   const markerState = useSyncExternalStore(markerStore.subscribe, markerStore.getSnapshot)
   const [signalStore] = useState(() => signalRulesStore())
   const signalRules = useSyncExternalStore(signalStore.subscribe, signalStore.getSnapshot)
+  const [signalModeStore] = useState(() => signalConfigStore())
+  const signalConfig = useSyncExternalStore(signalModeStore.subscribe, signalModeStore.getSnapshot)
+  const [customStrategyRecords, setCustomStrategyRecords] = useState<readonly CustomStrategyRecord[]>([])
+  const [strategyTombstones, setStrategyTombstones] = useState<readonly string[]>([])
+  const [strategyEvalState, setStrategyEvalState] = useState<StrategySignalEvaluation | null>(null)
   const [signalPanelOpen, setSignalPanelOpen] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const loadStrategies = async (): Promise<void> => {
+      try {
+        const [raw, deleted] = await Promise.all([fetchCustomStrategies(), fetchStrategyTombstones()])
+        if (cancelled) return
+        setCustomStrategyRecords(Array.isArray(raw) ? raw : [])
+        setStrategyTombstones(Array.isArray(deleted) ? deleted : [])
+      } catch {
+        // Built-in strategies remain selectable even when custom roster cannot load.
+      }
+    }
+    void loadStrategies()
+    const unsub = subscribeTradingEvents({ strategies: () => { void loadStrategies() } })
+    return () => { cancelled = true; unsub() }
+  }, [])
+
+  const strategyRoster = useMemo(() => {
+    const customDefs: StrategyDefinition[] = []
+    const recordById = new Map<string, CustomStrategyRecord>()
+    for (const rec of customStrategyRecords) {
+      const checked = validateCustomStrategy(rec)
+      if (checked.ok) {
+        customDefs.push(checked.definition)
+        recordById.set(checked.definition.id, rec)
+      }
+    }
+    return {
+      list: applyStrategyManagement(strategyParadigms, customDefs, [...strategyTombstones]),
+      recordById,
+    }
+  }, [customStrategyRecords, strategyTombstones])
   const [markerHover, setMarkerHover] = useState<MarkerHoverInfo | null>(null)
   const [indexTickers, setIndexTickers] = useState<Record<string, Ticker>>({})
   const indexDefs = MARKET_INDICES[activeMarket] ?? []
@@ -673,8 +718,70 @@ export function QuoteStage({
     return isIntradayView ? defs.filter(def => def.pane !== 'main') : defs
   }, [rosterVersion, market, isIntradayView])
 
+  const activeStrategy = useMemo(
+    () => strategyRoster.list.find(s => s.id === signalConfig.strategyId) ?? strategyRoster.list[0] ?? null,
+    [strategyRoster.list, signalConfig.strategyId],
+  )
+  const activeCustomRecord = activeStrategy !== null ? strategyRoster.recordById.get(activeStrategy.id) : undefined
+  const activeStrategyParams = activeStrategy !== null ? (signalConfig.paramsMap[activeStrategy.id] ?? {}) : {}
+
+  // Built-in strategies run synchronously inside useMemo (zero flicker); custom
+  // strategies execute asynchronously in the sandboxed worker runner.
+  const builtinStrategyEval = useMemo<StrategySignalEvaluation | null>(() => {
+    if (signalConfig.mode !== 'strategy' || activeStrategy === null || activeCustomRecord !== undefined || seriesKlines === null || seriesKlines.length === 0) {
+      return null
+    }
+    try {
+      return evaluateStrategySignalsSync({ bars: seriesKlines, strategy: activeStrategy, params: activeStrategyParams, t })
+    } catch (err) {
+      return {
+        markers: [],
+        metrics: { totalReturn: 0, cagr: 0, maxDrawdown: 0, sharpe: 0, winRate: 0, profitFactor: 0, tradeCount: 0, exposure: 0 },
+        tradeCount: 0,
+        hasOpenEntry: false,
+        barCount: seriesKlines.length,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }, [signalConfig.mode, activeStrategy, activeCustomRecord, activeStrategyParams, seriesKlines, t])
+
+  useEffect(() => {
+    if (signalConfig.mode !== 'strategy' || activeStrategy === null || activeCustomRecord === undefined || seriesKlines === null || seriesKlines.length === 0) {
+      setStrategyEvalState(null)
+      return
+    }
+    let cancelled = false
+    evaluateStrategySignals({
+      bars: seriesKlines,
+      strategy: activeStrategy,
+      customRecord: activeCustomRecord,
+      params: activeStrategyParams,
+      t,
+    }).then(evalRes => {
+      if (!cancelled) setStrategyEvalState(evalRes)
+    }).catch(err => {
+      if (cancelled) return
+      setStrategyEvalState({
+        markers: [],
+        metrics: { totalReturn: 0, cagr: 0, maxDrawdown: 0, sharpe: 0, winRate: 0, profitFactor: 0, tradeCount: 0, exposure: 0 },
+        tradeCount: 0,
+        hasOpenEntry: false,
+        barCount: seriesKlines.length,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    })
+    return () => { cancelled = true }
+  }, [signalConfig.mode, activeStrategy, activeCustomRecord, activeStrategyParams, seriesKlines, t])
+
+  const effectiveStrategyEval = activeCustomRecord !== undefined ? strategyEvalState : builtinStrategyEval
+
   const signalMarkers = useMemo<readonly ChartSignalMarkerInput[] | undefined>(() => {
-    if (!markerState.showSignals || seriesKlines === null || seriesKlines.length === 0 || signalRules.length === 0) return undefined
+    if (!markerState.showSignals || seriesKlines === null || seriesKlines.length === 0) return undefined
+    if (signalConfig.mode === 'strategy') {
+      const m = effectiveStrategyEval?.markers
+      return m && m.length > 0 ? m : undefined
+    }
+    if (signalRules.length === 0) return undefined
     const events = evaluateSignalRules({
       bars: seriesKlines,
       rules: signalRules,
@@ -686,7 +793,7 @@ export function QuoteStage({
     })
     if (events.length === 0) return undefined
     return events.map(event => ({ time: event.time, action: event.action, price: event.price, reason: event.reason, color: event.color }))
-  }, [markerState.showSignals, seriesKlines, signalRules, rosterVersion, market, symbol, t])
+  }, [markerState.showSignals, signalConfig.mode, effectiveStrategyEval, seriesKlines, signalRules, rosterVersion, market, symbol, t])
 
   const knowledgeMarkers = useMemo(() => aggregateKnowledgeMarkers(newsItems, bars, t), [newsItems, bars, t])
 
@@ -837,12 +944,20 @@ export function QuoteStage({
               {signalPanelOpen && (
                 <SignalSettings
                   t={t}
+                  mode={signalConfig.mode}
+                  onModeChange={nextMode => { signalModeStore.setMode(nextMode) }}
                   rules={signalRules}
                   showSignals={markerState.showSignals}
                   onToggleSignals={() => { markerStore.toggleSignals() }}
                   onAdd={type => { signalStore.add(type) }}
                   onEdit={(id, patch) => { signalStore.edit(id, patch) }}
                   onRemove={id => { signalStore.remove(id) }}
+                  strategies={strategyRoster.list}
+                  strategyConfig={signalConfig}
+                  strategyEval={effectiveStrategyEval}
+                  chartInterval={chartInterval}
+                  barCount={seriesKlines?.length ?? 0}
+                  onApplyStrategy={(strategyId, params) => { signalModeStore.applyStrategy(strategyId, params) }}
                   onClose={() => { setSignalPanelOpen(false) }}
                 />
               )}

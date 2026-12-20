@@ -56,6 +56,14 @@ export interface ChartSignalMarkerInput {
   readonly reason: string
   /** Rule-specific arrow colour; omission keeps the legacy green/red palette. */
   readonly color?: string | undefined
+  /** Optional closed-trade stats shown on hover (used by Strategy signal mode). */
+  readonly trade?: {
+    readonly entryPrice: number
+    readonly exitPrice: number
+    readonly returnPercent: number
+    readonly profit: number
+    readonly holdingBars: number
+  } | undefined
 }
 
 export interface ChartKnowledgeMarkerInput {
