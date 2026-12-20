@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  buildSecMatrix,
   fetchUsFundamentals,
+  parseYahooEmbeddedModules,
   renderUsFundamentals,
+  type SecCompanyFacts,
 } from '../src/fundamentals.ts'
 import { createGetFundamentalsTool } from '../src/index.ts'
 
@@ -73,5 +76,102 @@ describe('us_get_fundamentals', () => {
     const output = await tool.execute({ symbol: 'UNKNOWN' })
     expect(output).toContain('us_get_fundamentals UNKNOWN: no fundamental data available')
     expect(output).toContain('HTTP 500')
+  })
+
+  it('parses embedded quoteSummary modules from Yahoo Finance server-rendered HTML', () => {
+    const inner = JSON.stringify({
+      quoteSummary: {
+        result: [
+          {
+            price: { longName: 'Broadcom Inc.', regularMarketPrice: { raw: 390.5 } },
+            summaryDetail: { trailingPE: { raw: 41.8 } },
+          },
+        ],
+      },
+    })
+    const html = [
+      '<script type="application/json" data-sveltekit-fetched data-url="other">{"body":"{}"}</script>',
+      `<script type="application/json" data-sveltekit-fetched data-url="quoteSummary">${JSON.stringify({ body: inner })}</script>`,
+    ].join('\n')
+    const modules = parseYahooEmbeddedModules(html)
+    expect(modules?.price?.longName).toBe('Broadcom Inc.')
+    expect((modules?.summaryDetail?.trailingPE as { raw: number }).raw).toBe(41.8)
+    expect(parseYahooEmbeddedModules('<html><body>no payload</body></html>')).toBeUndefined()
+  })
+
+  it('builds a multi-period SEC XBRL matrix with YTD cash-flow differencing and derived margins', () => {
+    const facts: SecCompanyFacts = {
+      facts: {
+        'us-gaap': {
+          Revenues: {
+            units: {
+              USD: [
+                { start: '2024-01-01', end: '2024-03-31', val: 100, filed: '2024-05-01' },
+                { start: '2025-01-01', end: '2025-03-31', val: 120, filed: '2025-05-01' },
+                { start: '2025-04-01', end: '2025-06-30', val: 130, filed: '2025-08-01' },
+                { start: '2025-07-01', end: '2025-09-30', val: 140, filed: '2025-11-01' },
+                { start: '2025-01-01', end: '2025-09-30', val: 390, filed: '2025-11-01' },
+                { start: '2025-01-01', end: '2025-12-31', val: 540, filed: '2026-02-15' },
+              ],
+            },
+          },
+          CostOfRevenue: {
+            units: {
+              USD: [
+                { start: '2025-10-01', end: '2025-12-31', val: 60, filed: '2026-02-15' },
+              ],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [
+                { start: '2025-10-01', end: '2025-12-31', val: 45, filed: '2026-02-15' },
+              ],
+            },
+          },
+          NetCashProvidedByUsedInOperatingActivities: {
+            units: {
+              USD: [
+                { start: '2025-01-01', end: '2025-03-31', val: 40, filed: '2025-05-01' },
+                { start: '2025-01-01', end: '2025-06-30', val: 95, filed: '2025-08-01' },
+                { start: '2025-01-01', end: '2025-09-30', val: 160, filed: '2025-11-01' },
+                { start: '2025-01-01', end: '2025-12-31', val: 235, filed: '2026-02-15' },
+              ],
+            },
+          },
+          AssetsCurrent: { units: { USD: [{ end: '2025-12-31', val: 300, filed: '2026-02-15' }] } },
+          LiabilitiesCurrent: { units: { USD: [{ end: '2025-12-31', val: 150, filed: '2026-02-15' }] } },
+          InventoryNet: { units: { USD: [{ end: '2025-12-31', val: 60, filed: '2026-02-15' }] } },
+        },
+      },
+    }
+
+    const built = buildSecMatrix(facts)
+    expect(built).toBeDefined()
+    expect(built!.matrix.periods).toEqual(['2024/03', '2025/03', '2025/06', '2025/09', '2025/12'])
+
+    const growth = built!.matrix.groups.find(g => g.id === 'growth')!
+    const revRow = growth.rows.find(r => r.id === 'revenue')!
+    expect(revRow.values['2025/03']?.value).toBe(120)
+    expect(revRow.values['2025/03']?.changePercent).toBeCloseTo(20, 5)
+    // Q4 derived from FY 540 - 9M 390
+    expect(revRow.values['2025/12']?.value).toBe(150)
+
+    const prof = built!.matrix.groups.find(g => g.id === 'profitability')!
+    const gmRow = prof.rows.find(r => r.id === 'gross_margin')!
+    // (150 - 60) / 150 * 100 = 60%
+    expect(gmRow.values['2025/12']?.value).toBeCloseTo(60, 5)
+
+    const cashDebt = built!.matrix.groups.find(g => g.id === 'cash_debt')!
+    const ocfRow = cashDebt.rows.find(r => r.id === 'operating_cash_flow')!
+    expect(ocfRow.values['2025/03']?.value).toBe(40)
+    expect(ocfRow.values['2025/06']?.value).toBe(55)
+    expect(ocfRow.values['2025/09']?.value).toBe(65)
+    expect(ocfRow.values['2025/12']?.value).toBe(75)
+
+    expect(built!.efficiency?.currentRatio).toBeCloseTo(2, 5)
+    expect(built!.efficiency?.quickRatio).toBeCloseTo(1.6, 5)
+    expect(built!.efficiency?.grossProfitMargin).toBeCloseTo(60, 5)
+    expect(built!.efficiency?.netProfitMargin).toBeCloseTo(30, 5)
   })
 })
