@@ -154,6 +154,44 @@ describe('QuoteStage Strategy signals dropdown & Apply flow', () => {
         window.removeEventListener('dshtrading:stage-view-request', onStage)
         window.removeEventListener('dshtrading:strategy-view-sync', onStratSync)
       }
+
+      // Unmount QuoteStage (simulating user staying on Strategies tab), update localStorage
+      // + dispatch Show on chart event while unmounted, then remount QuoteStage.
+      view.unmount()
+      localStorage.setItem('dshtrading.signalConfig.v1', JSON.stringify({
+        mode: 'strategy',
+        strategyId: 'sma-baseline',
+        paramsMap: { 'sma-baseline': { period: 120 } },
+      }))
+      localStorage.setItem('dshtrading.markers.v1', JSON.stringify({
+        showSignals: true,
+        showKnowledgeEvents: false,
+        activeStrategyId: null,
+      }))
+      window.dispatchEvent(new CustomEvent('dshtrading:signal-config-sync', {
+        detail: { strategyId: 'sma-baseline', params: { period: 120 } },
+      }))
+
+      const view2 = render(
+        <QuoteStage
+          t={t}
+          useSelection={<T,>(sel: (s: SelectionState) => T): T => sel({ instrument: { market: 'us', symbol: 'AVGO' } })}
+          useChart={<T,>(sel: (s: ChartState) => T): T => sel({ instances: [] })}
+          toggleIndicator={() => {}}
+          setIndicatorParams={() => {}}
+          setIndicatorVisible={() => {}}
+          setIndicatorScope={() => {}}
+          removeIndicator={() => {}}
+          deleteIndicator={async () => true}
+        />,
+      )
+      fireEvent.click(view2.container.querySelector('[data-dshtrading-signals-config]')!)
+      await waitFor(() => {
+        expect(view2.container.querySelector('[data-dshtrading-signal-mode="strategy"]')?.getAttribute('data-active')).toBe('true')
+        expect(view2.container.querySelector<HTMLSelectElement>('[data-dshtrading-signal-strategy-select]')?.value).toBe('sma-baseline')
+        expect(view2.container.querySelector<HTMLInputElement>('[data-signal-param="period"]')?.value).toBe('120')
+        expect(view2.container.querySelector('[data-dshtrading-signals-toggle]')?.getAttribute('aria-pressed')).toBe('true')
+      })
     } finally {
       globalThis.fetch = realFetch
     }

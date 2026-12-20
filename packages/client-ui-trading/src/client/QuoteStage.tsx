@@ -343,6 +343,9 @@ export function QuoteStage({
   }, [])
 
   useEffect(() => {
+    // Re-sync from localStorage on every mount in case StrategyView wrote a
+    // newer strategy selection while QuoteStage was unmounted.
+    signalModeStore.reload()
     if (typeof window === 'undefined') return
     const onSignalSync = (event: Event): void => {
       const detail = (event as CustomEvent<{ strategyId?: string; params?: Record<string, number> }>).detail

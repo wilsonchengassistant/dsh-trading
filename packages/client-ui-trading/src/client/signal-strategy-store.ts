@@ -52,7 +52,10 @@ export function normalizeSignalConfig(raw: unknown): SignalStrategyConfig {
 export interface SignalConfigStore extends Observable<SignalStrategyConfig> {
   setMode(mode: SignalMode): void
   applyStrategy(strategyId: string, params: Readonly<Record<string, number>>): void
+  reload(): void
 }
+
+export const SIGNAL_CONFIG_SYNC_EVENT = 'dshtrading:signal-config-sync'
 
 export function createSignalConfigStore(storageKey: string = SIGNAL_CONFIG_KEY): SignalConfigStore {
   const stored: unknown = readJson<unknown>(storageKey, null)
@@ -61,7 +64,7 @@ export function createSignalConfigStore(storageKey: string = SIGNAL_CONFIG_KEY):
     base.set(next)
     writeJson(storageKey, next)
   }
-  return {
+  const api: SignalConfigStore = {
     getSnapshot: base.getSnapshot,
     subscribe: base.subscribe,
     setMode(mode) {
@@ -81,12 +84,28 @@ export function createSignalConfigStore(storageKey: string = SIGNAL_CONFIG_KEY):
         paramsMap: { ...cur.paramsMap, [strategyId]: cleanParams },
       })
     },
+    reload() {
+      base.set(normalizeSignalConfig(readJson<unknown>(storageKey, null)))
+    },
   }
+  return api
 }
 
 let singleton: SignalConfigStore | undefined
+let syncListenerAttached = false
 
 export function signalConfigStore(): SignalConfigStore {
-  singleton ??= createSignalConfigStore()
+  if (singleton === undefined) singleton = createSignalConfigStore()
+  if (!syncListenerAttached && typeof window !== 'undefined') {
+    syncListenerAttached = true
+    window.addEventListener(SIGNAL_CONFIG_SYNC_EVENT, (event: Event) => {
+      const detail = (event as CustomEvent<{ strategyId?: string; params?: Record<string, number> }>).detail
+      if (detail && typeof detail.strategyId === 'string' && detail.strategyId) {
+        singleton?.applyStrategy(detail.strategyId, detail.params ?? {})
+      } else {
+        singleton?.reload()
+      }
+    })
+  }
   return singleton
 }
