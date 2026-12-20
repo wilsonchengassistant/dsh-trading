@@ -37,6 +37,7 @@ export interface SignalSettingsProps {
   chartInterval: string
   barCount: number
   onApplyStrategy(strategyId: string, params: Record<string, number>): void
+  onOpenInStrategies?(strategy: StrategyDefinition, params: Record<string, number>): void
   onClose(): void
 }
 
@@ -137,7 +138,7 @@ const fmtPct = (v: number, signed = false): string => (
 
 export function SignalSettings({
   t, mode, onModeChange, rules, showSignals, onToggleSignals, onAdd, onEdit, onRemove,
-  strategies, strategyConfig, strategyEval, chartInterval, barCount, onApplyStrategy, onClose,
+  strategies, strategyConfig, strategyEval, chartInterval, barCount, onApplyStrategy, onOpenInStrategies, onClose,
 }: SignalSettingsProps): React.JSX.Element {
   const [newType, setNewType] = useState<SignalRuleType>('macd-cross')
 
@@ -465,7 +466,23 @@ export function SignalSettings({
               </div>
             )}
 
-            <div className={css.hint}>{t('signal.strategy.hint')}</div>
+            <div className={css.hintRow}>
+              <div className={css.hint}>{t('signal.strategy.hint')}</div>
+              {onOpenInStrategies !== undefined && (
+                <button
+                  type="button"
+                  className={css.openStrategiesBtn}
+                  data-dshtrading-signal-open-strategies=""
+                  disabled={hasInvalidDraft}
+                  onClick={() => {
+                    onOpenInStrategies(draftStrategy, draftParams)
+                    onClose()
+                  }}
+                >
+                  {t('signal.strategy.openInStrategies')}
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>

@@ -66,6 +66,8 @@ import { evaluateSignalRules, isLastBarForming } from './signal-rules.ts'
 import { signalRulesStore } from './signal-rules-store.ts'
 import { signalConfigStore } from './signal-strategy-store.ts'
 import { evaluateStrategySignals, evaluateStrategySignalsSync, type StrategySignalEvaluation } from './signal-strategy-eval.ts'
+import { requestStageView } from './stage-navigation.ts'
+import { readJson, writeJson } from './store.ts'
 import { intradayCandidates, intradayRequest } from './intraday-series.ts'
 import { MARKET_TIMEZONE, marketLocalDay } from './market-time.ts'
 import {
@@ -91,6 +93,10 @@ const ORDERBOOK_POLL_MS = 4000
 const TRADE_DESK_POLL_MS = 15000
 const NEWS_POLL_MS = 60000
 const DAILY_LIMIT = 800
+const STRATEGY_STORE_KEY = 'dshtrading.strategy.v1'
+const SIGNAL_CONFIG_SYNC_EVENT = 'dshtrading:signal-config-sync'
+const STRATEGY_VIEW_SYNC_EVENT = 'dshtrading:strategy-view-sync'
+const STRATEGY_STAGE_VIEW_ID = 'strategy'
 const klineLimit = (market: MarketId): number => (market === 'crypto' ? 300 : 500)
 const TERMINAL_INTRADAY_CODES = new Set(['TRADING_SYMBOL_NOT_FOUND', 'TRADING_UNSUPPORTED_SYMBOL', 'TRADING_RATE_LIMITED'])
 const isTerminalIntradayError = (error: unknown): boolean =>
@@ -335,6 +341,18 @@ export function QuoteStage({
     const unsub = subscribeTradingEvents({ strategies: () => { void loadStrategies() } })
     return () => { cancelled = true; unsub() }
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onSignalSync = (event: Event): void => {
+      const detail = (event as CustomEvent<{ strategyId?: string; params?: Record<string, number> }>).detail
+      if (!detail || typeof detail.strategyId !== 'string' || !detail.strategyId) return
+      signalModeStore.applyStrategy(detail.strategyId, detail.params ?? {})
+      if (!markerStore.getSnapshot().showSignals) markerStore.toggleSignals()
+    }
+    window.addEventListener(SIGNAL_CONFIG_SYNC_EVENT, onSignalSync)
+    return () => { window.removeEventListener(SIGNAL_CONFIG_SYNC_EVENT, onSignalSync) }
+  }, [signalModeStore, markerStore])
   const [markerHover, setMarkerHover] = useState<MarkerHoverInfo | null>(null)
   const [indexTickers, setIndexTickers] = useState<Record<string, Ticker>>({})
   const indexDefs = MARKET_INDICES[activeMarket] ?? []
@@ -961,6 +979,25 @@ export function QuoteStage({
                   chartInterval={chartInterval}
                   barCount={seriesKlines?.length ?? 0}
                   onApplyStrategy={(strategyId, params) => { signalModeStore.applyStrategy(strategyId, params) }}
+                  onOpenInStrategies={(strategy, params) => {
+                    const cleanParams: Record<string, number> = {}
+                    for (const [k, v] of Object.entries(params)) {
+                      if (typeof v === 'number' && Number.isFinite(v)) cleanParams[k] = v
+                    }
+                    const prev = readJson<{ strategyId?: string; horizon?: string; paramsMap?: Record<string, Record<string, number>> } | null>(STRATEGY_STORE_KEY, null)
+                    writeJson(STRATEGY_STORE_KEY, {
+                      section: 'quant',
+                      horizon: strategy.horizon,
+                      strategyId: strategy.id,
+                      paramsMap: { ...(prev?.paramsMap ?? {}), [strategy.id]: cleanParams },
+                    })
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent(STRATEGY_VIEW_SYNC_EVENT, {
+                        detail: { strategyId: strategy.id, horizon: strategy.horizon, params: cleanParams },
+                      }))
+                    }
+                    requestStageView(STRATEGY_STAGE_VIEW_ID)
+                  }}
                   onClose={() => { setSignalPanelOpen(false) }}
                 />
               )}

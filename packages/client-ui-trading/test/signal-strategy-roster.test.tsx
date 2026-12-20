@@ -128,6 +128,32 @@ describe('QuoteStage Strategy signals dropdown & Apply flow', () => {
         expect(Number(view.getByTestId('mock-tv-chart').textContent)).toBeGreaterThan(0)
         expect(view.container.querySelector('[data-dshtrading-signal-strategy-metrics]')).not.toBeNull()
       })
+
+      // Quote -> Strategies button: syncs draft strategy + params and requests 'strategy' stage view
+      const navEvents: Array<{ type: string; detail: unknown }> = []
+      const onStage = (e: Event) => navEvents.push({ type: e.type, detail: (e as CustomEvent).detail })
+      const onStratSync = (e: Event) => navEvents.push({ type: e.type, detail: (e as CustomEvent).detail })
+      window.addEventListener('dshtrading:stage-view-request', onStage)
+      window.addEventListener('dshtrading:strategy-view-sync', onStratSync)
+      try {
+        fireEvent.change(select, { target: { value: 'ema-crossover' } })
+        const fastInput = view.container.querySelector<HTMLInputElement>('[data-signal-param="fastPeriod"]')!
+        const slowInput = view.container.querySelector<HTMLInputElement>('[data-signal-param="slowPeriod"]')!
+        fireEvent.change(fastInput, { target: { value: '9' } })
+        fireEvent.change(slowInput, { target: { value: '100' } })
+        fireEvent.click(view.container.querySelector('[data-dshtrading-signal-open-strategies]')!)
+
+        const stored = JSON.parse(localStorage.getItem('dshtrading.strategy.v1')!)
+        expect(stored.section).toBe('quant')
+        expect(stored.horizon).toBe('swing')
+        expect(stored.strategyId).toBe('ema-crossover')
+        expect(stored.paramsMap['ema-crossover']).toEqual({ fastPeriod: 9, slowPeriod: 100 })
+        expect(navEvents.some(e => e.type === 'dshtrading:strategy-view-sync' && (e.detail as { strategyId: string }).strategyId === 'ema-crossover')).toBe(true)
+        expect(navEvents.some(e => e.type === 'dshtrading:stage-view-request' && e.detail === 'strategy')).toBe(true)
+      } finally {
+        window.removeEventListener('dshtrading:stage-view-request', onStage)
+        window.removeEventListener('dshtrading:strategy-view-sync', onStratSync)
+      }
     } finally {
       globalThis.fetch = realFetch
     }

@@ -41,6 +41,12 @@ interface StrategyStateStored {
 }
 
 const STRATEGY_STORE_KEY = 'dshtrading.strategy.v1'
+const SIGNAL_CONFIG_KEY = 'dshtrading.signalConfig.v1'
+const MARKER_KEY = 'dshtrading.markers.v1'
+const STAGE_VIEW_REQUEST_EVENT = 'dshtrading:stage-view-request'
+const SIGNAL_CONFIG_SYNC_EVENT = 'dshtrading:signal-config-sync'
+const STRATEGY_VIEW_SYNC_EVENT = 'dshtrading:strategy-view-sync'
+const QUOTE_STAGE_VIEW_ID = 'quote'
 const DEFAULT_STORED: StrategyStateStored = { strategyId: 'donchian-breakout', paramsMap: {}, horizon: 'short' }
 
 /** Daily kline bar cap: pulls ~3y on US (Yahoo ~753 bars) and full 800 bars on HK (Tencent max), giving 200/250-bar strategies ~2y+ of active evaluation. */
@@ -131,6 +137,57 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
   useEffect(() => {
     writeJson(STRATEGY_STORE_KEY, { section, strategyId: selectedId, paramsMap, horizon })
   }, [section, selectedId, paramsMap, horizon])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onSync = (event: Event): void => {
+      const detail = (event as CustomEvent<{ strategyId?: string; horizon?: StrategyHorizon; params?: Record<string, number> }>).detail
+      if (!detail || typeof detail.strategyId !== 'string' || !detail.strategyId) return
+      const stratId = detail.strategyId
+      setSection('quant')
+      if (detail.horizon === 'short' || detail.horizon === 'swing' || detail.horizon === 'long') {
+        setHorizon(detail.horizon)
+      }
+      setSelectedId(stratId)
+      if (detail.params && typeof detail.params === 'object') {
+        const clean: Record<string, number> = {}
+        for (const [k, v] of Object.entries(detail.params)) {
+          if (typeof v === 'number' && Number.isFinite(v)) clean[k] = v
+        }
+        setParamsMap((prev) => ({ ...prev, [stratId]: clean }))
+      }
+      setResult(null)
+      setErrorMsg(null)
+    }
+    window.addEventListener(STRATEGY_VIEW_SYNC_EVENT, onSync)
+    return () => { window.removeEventListener(STRATEGY_VIEW_SYNC_EVENT, onSync) }
+  }, [])
+
+  const handleShowOnChart = () => {
+    if (currentStrategy === null) return
+    const cleanParams: Record<string, number> = {}
+    for (const [k, v] of Object.entries(currentParams)) {
+      if (typeof v === 'number' && Number.isFinite(v)) cleanParams[k] = v
+    }
+    const existingCfg = readJson<{ mode?: string; strategyId?: string; paramsMap?: Record<string, Record<string, number>> } | null>(SIGNAL_CONFIG_KEY, null)
+    writeJson(SIGNAL_CONFIG_KEY, {
+      mode: 'strategy',
+      strategyId: currentStrategy.id,
+      paramsMap: { ...(existingCfg?.paramsMap ?? {}), [currentStrategy.id]: cleanParams },
+    })
+    const existingMarkers = readJson<{ showSignals?: boolean; showKnowledgeEvents?: boolean; activeStrategyId?: string | null } | null>(MARKER_KEY, null)
+    writeJson(MARKER_KEY, {
+      showSignals: true,
+      showKnowledgeEvents: existingMarkers?.showKnowledgeEvents ?? false,
+      activeStrategyId: existingMarkers?.activeStrategyId ?? null,
+    })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(SIGNAL_CONFIG_SYNC_EVENT, {
+        detail: { strategyId: currentStrategy.id, params: cleanParams },
+      }))
+      window.dispatchEvent(new CustomEvent(STAGE_VIEW_REQUEST_EVENT, { detail: QUOTE_STAGE_VIEW_ID }))
+    }
+  }
 
   const forgetLocalParams = (id: string) => {
     setParamsMap((prev) => {
@@ -343,9 +400,19 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
               <span className={css.paramLabel}>{t('sv.symbolLabel')}</span>
               <span className={css.symbolValue}>{symbol} {t('sv.intervalDaily')}</span>
             </div>
-            <button type="button" className={cx(prim.btn, prim.btnPrimary, css.runBtn)} disabled={loading} onClick={() => { void handleRunBacktest() }}>
-              {loading ? t('sv.running') : t('sv.run')}
-            </button>
+            <div className={css.actionGroup}>
+              <button
+                type="button"
+                className={prim.btn}
+                data-dshtrading-strategy-show-on-chart=""
+                onClick={handleShowOnChart}
+              >
+                {t('sv.showOnChart')}
+              </button>
+              <button type="button" className={cx(prim.btn, prim.btnPrimary, css.runBtn)} disabled={loading} onClick={() => { void handleRunBacktest() }}>
+                {loading ? t('sv.running') : t('sv.run')}
+              </button>
+            </div>
           </div>
 
           {errorMsg !== null ? <div className={css.errorMessage} role="alert">{errorMsg}</div> : null}

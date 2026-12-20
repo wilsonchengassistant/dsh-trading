@@ -127,6 +127,19 @@
   color: var(--dsw-futu-warn); font-size: 11px; line-height: 1.4;
 }
 .hint { color: var(--dsw-futu-text-muted); font-size: 10.5px; line-height: 1.45; }
+.hintRow { display: flex; align-items: center; gap: 10px; }
+.hintRow .hint { flex: 1; min-width: 0; }
+.openStrategiesBtn {
+  appearance: none; flex: none; cursor: pointer; height: 26px; padding: 0 9px; white-space: nowrap;
+  border-radius: var(--dsw-futu-radius-sm); border: 1px solid var(--dsw-futu-border-default);
+  background: var(--dsw-futu-bg-base); color: var(--dsw-futu-text-secondary);
+  font: inherit; font-size: 11px; font-weight: 600;
+}
+.openStrategiesBtn:hover:not(:disabled) {
+  color: var(--dsw-futu-text-primary); border-color: var(--dsw-futu-border-active);
+  background: var(--dsw-futu-bg-surface-hover);
+}
+.openStrategiesBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 .panel button:focus-visible, .panel input:focus-visible, .panel select:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }
 @media (max-width: 520px) {
   .panel { position: fixed; top: 92px; right: 8px; left: 8px; width: auto; max-height: calc(100vh - 110px); }
