@@ -11,6 +11,7 @@ import { strategyParadigms } from '@dshtrading/strategies'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 import { en } from '../src/client/locales.ts'
 import { SignalSettings } from '../src/client/SignalSettings.tsx'
+import { MarkerTooltip } from '../src/client/MarkerTooltip.tsx'
 import { createSignalRulesStore } from '../src/client/signal-rules-store.ts'
 import { createSignalConfigStore } from '../src/client/signal-strategy-store.ts'
 import { evaluateStrategySignalsSync } from '../src/client/signal-strategy-eval.ts'
@@ -181,5 +182,28 @@ describe('SignalSettings Rules / Strategy mode switch', () => {
     fireEvent.click(getByRole('tab', { name: en['signal.mode.rules'] }))
     expect(container.querySelector('[data-dshtrading-signal-strategy-card]')).toBeNull()
     expect(container.querySelector('[data-signal-rule]')).not.toBeNull()
+  })
+
+  it('user: sees Price and P/L rounded to 2 decimal places in MarkerTooltip', () => {
+    const view = render(
+      <MarkerTooltip
+        x={40}
+        y={40}
+        containerWidth={800}
+        containerHeight={600}
+        t={t}
+        signal={{
+          action: 'exit',
+          price: 311.55999755859375,
+          reason: 'SMA5 crosses below SMA20',
+          time: 1_796_826_600_000,
+          trade: { entryPrice: 328.0, exitPrice: 311.56, returnPercent: -5.21, profit: -3260.3249, holdingBars: 3 },
+        }}
+      />,
+    )
+    expect(view.container.textContent).toContain('311.56')
+    expect(view.container.textContent).not.toContain('311.55999755859375')
+    expect(view.container.textContent).toContain('-3,260.32')
+    expect(view.container.textContent).toContain('-5.21%')
   })
 })

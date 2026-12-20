@@ -42,6 +42,12 @@ const CREDIBILITY_MAP: Record<KnowledgeTooltipData['credibility'], [string, Mark
   low: [css.badgeLow!, 'tooltip.credibility.low'],
 }
 
+const fmtMoney = (value: number): string => (
+  Number.isFinite(value)
+    ? value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '--'
+)
+
 export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, indicator, knowledge, t }: MarkerTooltipProps): React.JSX.Element | null {
   if (!signal && !indicator && !knowledge) return null
 
@@ -59,7 +65,7 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, i
             <span className={css.indicatorDot} style={{ background: 'currentColor' }} aria-hidden="true" />
             <span>{t(signal.action === 'entry' ? 'tooltip.signal.entry' : 'tooltip.signal.exit')} · {signal.reason}</span>
           </div>
-          <div className={css.row}><span className={css.label}>{t('tooltip.label.price')}</span><span className={css.value}>{signal.price}</span></div>
+          <div className={css.row}><span className={css.label}>{t('tooltip.label.price')}</span><span className={css.value}>{fmtMoney(signal.price)}</span></div>
           <div className={css.row}><span className={css.label}>{t('tooltip.label.time')}</span><span className={css.value}>{new Date(signal.time).toLocaleString()}</span></div>
           {signal.trade && (
             <>
@@ -73,7 +79,7 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, i
               <div className={css.row}>
                 <span className={css.label}>{t('tooltip.label.profit')}</span>
                 <span className={cx(css.value, signal.trade.profit >= 0 ? css.profit : css.loss)}>
-                  {signal.trade.profit > 0 ? '+' : ''}{signal.trade.profit.toFixed(2)}
+                  {signal.trade.profit > 0 ? '+' : ''}{fmtMoney(signal.trade.profit)}
                 </span>
               </div>
               <div className={css.row}>
