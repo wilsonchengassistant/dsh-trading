@@ -47,6 +47,35 @@ interface ScanRow {
   readonly reasonParams?: Readonly<Record<string, string | number>>
 }
 
+type SortDir = 'asc' | 'desc'
+interface SortState {
+  readonly key: string
+  readonly dir: SortDir
+}
+
+const defaultSortDirFor = (key: string): SortDir => (
+  key === 'symbol' || key === 'name' || key === 'reason' ? 'asc' : 'desc'
+)
+
+const compareNullableNum = (a: number | undefined, b: number | undefined, dir: SortDir): number => {
+  const aValid = typeof a === 'number' && Number.isFinite(a)
+  const bValid = typeof b === 'number' && Number.isFinite(b)
+  if (!aValid && !bValid) return 0
+  if (!aValid) return 1
+  if (!bValid) return -1
+  return dir === 'asc' ? a - b : b - a
+}
+
+const compareNullableStr = (a: string | undefined, b: string | undefined, dir: SortDir): number => {
+  const aValid = typeof a === 'string' && a.length > 0
+  const bValid = typeof b === 'string' && b.length > 0
+  if (!aValid && !bValid) return 0
+  if (!aValid) return 1
+  if (!bValid) return -1
+  const cmp = a.localeCompare(b)
+  return dir === 'asc' ? cmp : -cmp
+}
+
 const formatMetric = (val: number, format?: 'percent' | 'number'): string =>
   Number.isFinite(val) ? (format === 'percent' ? `${val.toFixed(2)}%` : val.toFixed(2)) : '--'
 
@@ -83,6 +112,7 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
   const [progress, setProgress] = useState({ done: 0, total: 0, hits: 0, failed: 0 })
   const [universeSize, setUniverseSize] = useState<number | null>(null)
   const [rows, setRows] = useState<ScanRow[]>([])
+  const [sortState, setSortState] = useState<SortState | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   // The screener used to hard-wire the chart selection's market (and received
   // no selection at all in some mounts, falling back to disabled crypto).
@@ -185,6 +215,7 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
     if (currentScreener === null) return
     const runId = ++runIdRef.current
     setScanning(true)
+    if (scanScreener?.id !== currentScreener.id) setSortState(null)
     setScanScreener(currentScreener)
     setRows([])
     setErrorMsg(null)
@@ -259,6 +290,58 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
   }
 
   const activeDef = (scanning ? scanScreener : currentScreener) ?? currentScreener
+
+  useEffect(() => {
+    if (sortState === null || !sortState.key.startsWith('metric:')) return
+    const metricKey = sortState.key.slice('metric:'.length)
+    if (!activeDef?.columns.some((c) => c.key === metricKey)) setSortState(null)
+  }, [activeDef, sortState])
+
+  const handleSort = (key: string) => {
+    setSortState((prev) => {
+      const firstDir = defaultSortDirFor(key)
+      if (prev === null || prev.key !== key) return { key, dir: firstDir }
+      if (prev.dir === firstDir) return { key, dir: firstDir === 'asc' ? 'desc' : 'asc' }
+      return null
+    })
+  }
+
+  const sortedRows = useMemo(() => {
+    if (sortState === null) return rows
+    const { key, dir } = sortState
+    const copy = [...rows]
+    copy.sort((a, b) => {
+      if (key === 'symbol') return compareNullableStr(a.symbol, b.symbol, dir)
+      if (key === 'name') return compareNullableStr(a.name, b.name, dir)
+      if (key === 'price') return compareNullableNum(a.price, b.price, dir)
+      if (key === 'reason') return compareNullableStr(screenerReason(a, t), screenerReason(b, t), dir)
+      if (key.startsWith('metric:')) {
+        const mk = key.slice('metric:'.length)
+        return compareNullableNum(a.metrics[mk], b.metrics[mk], dir)
+      }
+      return 0
+    })
+    return copy
+  }, [rows, sortState, t])
+
+  const renderSortHeader = (key: string, label: string) => {
+    const active = sortState !== null && sortState.key === key
+    const ariaSort = active ? (sortState.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+    const arrow = active ? (sortState.dir === 'asc' ? '▲' : '▼') : '↕'
+    return (
+      <th key={key} aria-sort={ariaSort} data-sorted={active ? 'true' : undefined}>
+        <button
+          type="button"
+          className={css.sortBtn}
+          data-sorted={active ? 'true' : undefined}
+          onClick={() => handleSort(key)}
+        >
+          <span>{label}</span>
+          <span className={css.sortArrow} aria-hidden="true">{arrow}</span>
+        </button>
+      </th>
+    )
+  }
 
   return (
     <>
@@ -382,21 +465,21 @@ export function ScreenerPane({ t, market, bridge }: ScreenerPaneProps) {
               <table className={prim.table}>
                 <thead>
                   <tr>
-                    <th>{t('sv.screener.col.symbol')}</th>
-                    <th>{t('sv.screener.col.name')}</th>
-                    <th>{t('sv.screener.col.price')}</th>
-                    {activeDef?.columns.map((col) => <th key={col.key}>{screenerColumnLabel(activeDef, col, t)}</th>)}
-                    <th>{t('sv.screener.col.reason')}</th>
+                    {renderSortHeader('symbol', t('sv.screener.col.symbol'))}
+                    {renderSortHeader('name', t('sv.screener.col.name'))}
+                    {renderSortHeader('price', t('sv.screener.col.price'))}
+                    {activeDef?.columns.map((col) => renderSortHeader(`metric:${col.key}`, screenerColumnLabel(activeDef, col, t)))}
+                    {renderSortHeader('reason', t('sv.screener.col.reason'))}
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.length === 0 ? (
+                  {sortedRows.length === 0 ? (
                     <tr>
                       <td colSpan={4 + (activeDef?.columns.length ?? 0)} className={css.tableEmptyCell}>
                         {scanning ? t('sv.screener.scanning') : progress.total > 0 && progress.failed === 0 ? t('sv.screener.noHits') : t('sv.screener.emptyHint')}
                       </td>
                     </tr>
-                  ) : rows.map((row) => (
+                  ) : sortedRows.map((row) => (
                     <tr key={row.symbol}>
                       <td className={css.monoCell}>{row.symbol}</td>
                       <td className={css.nameCell}>{row.name ?? '--'}</td>
