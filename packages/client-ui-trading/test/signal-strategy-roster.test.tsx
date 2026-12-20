@@ -1,0 +1,135 @@
+/**
+ * Regression test verifying QuoteStage loads both built-in and custom strategies
+ * (via async validateCustomStrategy) into the Signals -> Strategy dropdown, and
+ * passes updated signalMarkers into TvChart when applying built-in or custom strategies.
+ *
+ * @vitest-environment jsdom
+ */
+import { describe, expect, it, vi, afterEach } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { presetDefinitions } from '@dshtrading/indicators'
+import { builtinStrategyRecord, strategyParadigms } from '@dshtrading/strategies'
+
+const seenMarkerCounts: number[] = []
+vi.mock('../src/client/TvChart.tsx', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, unknown>>()
+  return {
+    ...mod,
+    TvChart: (props: { signalMarkers?: readonly unknown[] }) => {
+      seenMarkerCounts.push(props.signalMarkers?.length ?? 0)
+      return <div data-testid="mock-tv-chart">{props.signalMarkers?.length ?? 0}</div>
+    },
+  }
+})
+
+import { indicators } from '../src/client/indicator-registry.ts'
+import { QuoteStage } from '../src/client/QuoteStage.tsx'
+import { en } from '../src/client/locales.ts'
+import type { MarketLocaleKey } from '../src/client/contract.ts'
+import type { SelectionState } from '../src/client/store.ts'
+import type { ChartState } from '../src/client/chart-state.ts'
+import type { Kline } from '../src/client/types.ts'
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  seenMarkerCounts.length = 0
+})
+
+const t = (key: MarketLocaleKey, params?: Record<string, unknown>): string => {
+  let text: string = en[key] ?? key
+  for (const [k, v] of Object.entries(params ?? {})) text = text.replaceAll(`{${k}}`, String(v))
+  return text
+}
+
+function buildBars(count = 260): Kline[] {
+  const bars: Kline[] = []
+  for (let i = 0; i < count; i++) {
+    const close = 100 + Math.sin(i / 8) * 18 + i * 0.15
+    bars.push({
+      openTime: 1_700_000_000_000 + i * 86_400_000,
+      closeTime: 1_700_000_000_000 + i * 86_400_000 + 86_399_999,
+      open: close * 0.996,
+      high: close * 1.01,
+      low: close * 0.99,
+      close,
+      volume: 1_000_000,
+    })
+  }
+  return bars
+}
+
+describe('QuoteStage Strategy signals dropdown & Apply flow', () => {
+  it('user: sees all built-in + custom strategies in the dropdown and updates chart markers on Apply', async () => {
+    for (const def of presetDefinitions()) indicators.register(def)
+    const emaRec = { ...builtinStrategyRecord(strategyParadigms.find(s => s.id === 'ema-crossover')!), id: 'custom-ema-a', title: 'Custom EMA A' }
+    const smaRec = { ...builtinStrategyRecord(strategyParadigms.find(s => s.id === 'sma-baseline')!), id: 'custom-sma-b', title: 'Custom SMA B' }
+    const bars = buildBars(260)
+
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input)
+      if (url.includes('/strategies/custom')) return new Response(JSON.stringify({ strategies: [emaRec, smaRec] }), { status: 200 })
+      if (url.includes('/strategies/tombstones')) return new Response(JSON.stringify({ deleted: [] }), { status: 200 })
+      if (url.includes('/klines?')) return new Response(JSON.stringify({ klines: bars }), { status: 200 })
+      if (url.includes('/news?')) return new Response(JSON.stringify({ ok: true, items: [], unavailable: [] }), { status: 200 })
+      return new Response(JSON.stringify({ tickers: {}, markets: [{ id: 'us' }], symbols: [] }), { status: 200 })
+    }) as typeof globalThis.fetch
+
+    try {
+      const view = render(
+        <QuoteStage
+          t={t}
+          useSelection={<T,>(sel: (s: SelectionState) => T): T => sel({ instrument: { market: 'us', symbol: 'AVGO' } })}
+          useChart={<T,>(sel: (s: ChartState) => T): T => sel({ instances: [] })}
+          toggleIndicator={() => {}}
+          setIndicatorParams={() => {}}
+          setIndicatorVisible={() => {}}
+          setIndicatorScope={() => {}}
+          removeIndicator={() => {}}
+          deleteIndicator={async () => true}
+        />,
+      )
+
+      fireEvent.click(view.container.querySelector('[data-dshtrading-signals-config]')!)
+      fireEvent.click(view.container.querySelector('[data-dshtrading-signal-mode="strategy"]')!)
+
+      await waitFor(() => {
+        const sel = view.container.querySelector<HTMLSelectElement>('[data-dshtrading-signal-strategy-select]')
+        expect(sel?.options.length).toBe(strategyParadigms.length + 2)
+      })
+
+      const select = view.container.querySelector<HTMLSelectElement>('[data-dshtrading-signal-strategy-select]')!
+      const values = [...select.options].map(o => o.value)
+      expect(values).toContain('custom-ema-a')
+      expect(values).toContain('custom-sma-b')
+
+      // Apply built-in RSI reversion -> chart receives markers
+      fireEvent.change(select, { target: { value: 'rsi-reversion' } })
+      fireEvent.click(view.container.querySelector('[data-dshtrading-signal-strategy-apply]')!)
+      await waitFor(() => {
+        expect(Number(view.getByTestId('mock-tv-chart').textContent)).toBeGreaterThan(0)
+      })
+      const rsiCount = Number(view.getByTestId('mock-tv-chart').textContent)
+
+      // Apply built-in Donchian breakout -> chart marker count changes immediately
+      fireEvent.change(select, { target: { value: 'donchian-breakout' } })
+      fireEvent.click(view.container.querySelector('[data-dshtrading-signal-strategy-apply]')!)
+      await waitFor(() => {
+        const count = Number(view.getByTestId('mock-tv-chart').textContent)
+        expect(count).toBeGreaterThan(0)
+        expect(count).not.toBe(rsiCount)
+      })
+
+      // Apply custom strategy -> worker/fallback evaluation returns markers too
+      fireEvent.change(select, { target: { value: 'custom-ema-a' } })
+      fireEvent.click(view.container.querySelector('[data-dshtrading-signal-strategy-apply]')!)
+      await waitFor(() => {
+        expect(Number(view.getByTestId('mock-tv-chart').textContent)).toBeGreaterThan(0)
+        expect(view.container.querySelector('[data-dshtrading-signal-strategy-metrics]')).not.toBeNull()
+      })
+    } finally {
+      globalThis.fetch = realFetch
+    }
+  })
+})

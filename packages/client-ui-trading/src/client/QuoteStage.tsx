@@ -295,19 +295,38 @@ export function QuoteStage({
   const signalRules = useSyncExternalStore(signalStore.subscribe, signalStore.getSnapshot)
   const [signalModeStore] = useState(() => signalConfigStore())
   const signalConfig = useSyncExternalStore(signalModeStore.subscribe, signalModeStore.getSnapshot)
-  const [customStrategyRecords, setCustomStrategyRecords] = useState<readonly CustomStrategyRecord[]>([])
-  const [strategyTombstones, setStrategyTombstones] = useState<readonly string[]>([])
+  const [strategyRoster, setStrategyRoster] = useState<{
+    readonly list: readonly StrategyDefinition[]
+    readonly recordById: ReadonlyMap<string, CustomStrategyRecord>
+  }>(() => ({ list: [...strategyParadigms], recordById: new Map() }))
   const [strategyEvalState, setStrategyEvalState] = useState<StrategySignalEvaluation | null>(null)
   const [signalPanelOpen, setSignalPanelOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    let generation = 0
     const loadStrategies = async (): Promise<void> => {
+      const gen = ++generation
       try {
         const [raw, deleted] = await Promise.all([fetchCustomStrategies(), fetchStrategyTombstones()])
-        if (cancelled) return
-        setCustomStrategyRecords(Array.isArray(raw) ? raw : [])
-        setStrategyTombstones(Array.isArray(deleted) ? deleted : [])
+        if (cancelled || gen !== generation) return
+        const records = Array.isArray(raw) ? raw : []
+        const tombstones = Array.isArray(deleted) ? deleted : []
+        // validateCustomStrategy is async (it trial-runs each custom strategy via workerComputeRunner).
+        const validated = await Promise.all(records.map(rec => validateCustomStrategy(rec).catch(() => ({ ok: false as const, reason: 'validation error' }))))
+        if (cancelled || gen !== generation) return
+        const customDefs: StrategyDefinition[] = []
+        const recordById = new Map<string, CustomStrategyRecord>()
+        for (const checked of validated) {
+          if (checked.ok) {
+            customDefs.push(checked.definition)
+            recordById.set(checked.definition.id, checked.record)
+          }
+        }
+        setStrategyRoster({
+          list: applyStrategyManagement(strategyParadigms, customDefs, tombstones),
+          recordById,
+        })
       } catch {
         // Built-in strategies remain selectable even when custom roster cannot load.
       }
@@ -316,22 +335,6 @@ export function QuoteStage({
     const unsub = subscribeTradingEvents({ strategies: () => { void loadStrategies() } })
     return () => { cancelled = true; unsub() }
   }, [])
-
-  const strategyRoster = useMemo(() => {
-    const customDefs: StrategyDefinition[] = []
-    const recordById = new Map<string, CustomStrategyRecord>()
-    for (const rec of customStrategyRecords) {
-      const checked = validateCustomStrategy(rec)
-      if (checked.ok) {
-        customDefs.push(checked.definition)
-        recordById.set(checked.definition.id, rec)
-      }
-    }
-    return {
-      list: applyStrategyManagement(strategyParadigms, customDefs, [...strategyTombstones]),
-      recordById,
-    }
-  }, [customStrategyRecords, strategyTombstones])
   const [markerHover, setMarkerHover] = useState<MarkerHoverInfo | null>(null)
   const [indexTickers, setIndexTickers] = useState<Record<string, Ticker>>({})
   const indexDefs = MARKET_INDICES[activeMarket] ?? []
