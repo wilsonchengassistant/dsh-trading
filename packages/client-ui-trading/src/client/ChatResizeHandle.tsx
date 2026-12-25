@@ -1,13 +1,31 @@
 /**
  * Chat column left-edge drag/keyboard resize handle (writes --dshtrading-chat-user-w on body).
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import { CHAT_WIDTH_DEFAULT, chatWidthStore, clampChatWidth } from './chat-width-store.ts'
+import { CHAT_WIDTH_DEFAULT, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, chatWidthStore, clampChatWidth } from './chat-width-store.ts'
 import { currentSessionId } from './current-session.ts'
 import type { FoldStore } from './fold-store.ts'
 import css from './chat-resize-handle.module.css'
+
+const RIGHT_PANEL_ATTRS = [
+  'data-dshtrading-tasks-open',
+  'data-dshtrading-holdings-open',
+  'data-dshtrading-flash-open',
+  'data-dshtrading-macro-open',
+  'data-dshtrading-files-open',
+  'data-dshtrading-prediction-open',
+] as const
+
+const hasOpenRightPanel = (): boolean => (
+  typeof document !== 'undefined' && RIGHT_PANEL_ATTRS.some(attr => document.body.getAttribute(attr) === 'on')
+)
+
+function maxAllowedWidth(): number {
+  if (typeof window === 'undefined' || !Number.isFinite(window.innerWidth) || window.innerWidth <= 0) return CHAT_WIDTH_MAX
+  return Math.max(CHAT_WIDTH_MIN, Math.min(CHAT_WIDTH_MAX, window.innerWidth - 180))
+}
 
 export interface ChatResizeHandleInjected { hooks: { folded: FoldStore } }
 
@@ -16,7 +34,7 @@ export type ChatResizeHandleProps = PropsRuntime<'shell.overlay'> & PropsLocale<
 }
 
 function applyWidth(width: number, persist: boolean): void {
-  const clamped = clampChatWidth(width)
+  const clamped = Math.min(maxAllowedWidth(), clampChatWidth(width))
   document.body.style.setProperty('--dshtrading-chat-user-w', `${clamped}px`)
   if (persist) chatWidthStore().set(clamped)
 }
@@ -24,6 +42,7 @@ function applyWidth(width: number, persist: boolean): void {
 export function ChatResizeHandle({ t, useFolded, useSessions }: ChatResizeHandleProps) {
   const folded = useFolded(v => v)
   const chatOn = useSessions!((state: SessionListState) => currentSessionId(state)) !== undefined
+  const [panelOpen, setPanelOpen] = useState<boolean>(() => hasOpenRightPanel())
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -31,7 +50,16 @@ export function ChatResizeHandle({ t, useFolded, useSessions }: ChatResizeHandle
     return () => { document.body.style.removeProperty('--dshtrading-chat-user-w') }
   }, [])
 
-  if (!chatOn || folded) return null
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const sync = (): void => setPanelOpen(hasOpenRightPanel())
+    sync()
+    const mo = new MutationObserver(sync)
+    mo.observe(document.body, { attributes: true, attributeFilter: [...RIGHT_PANEL_ATTRS] })
+    return () => mo.disconnect()
+  }, [])
+
+  if ((!chatOn || folded) && !panelOpen) return null
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (e.button !== 0 || ref.current === null) return

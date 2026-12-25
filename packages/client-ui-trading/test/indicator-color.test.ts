@@ -85,4 +85,21 @@ describe('resolveHistogramBarColor', () => {
     expect(up).toBe('#e64545')
     expect(down).toBe('#e64545')
   })
+
+  it('switches histogramBySign colors to green-up / red-down when colorMode is green-up', () => {
+    const output = { color: '#8a8f99', histogramBySign: true }
+    expect(resolveHistogramBarColor(output, 1.5, true, 'green-up')).toBe('rgba(43, 164, 113, 0.75)')
+    expect(resolveHistogramBarColor(output, -1.5, true, 'green-up')).toBe('rgba(230, 69, 69, 0.75)')
+    expect(resolveHistogramBarColor(output, 1.5, true, 'red-up')).toBe('rgba(230, 69, 69, 0.75)')
+    expect(resolveHistogramBarColor(output, -1.5, true, 'red-up')).toBe('rgba(43, 164, 113, 0.75)')
+  })
+
+  it('switches Volume directional output colors according to colorMode', () => {
+    const volUp = { key: '上涨量', color: 'rgba(230, 69, 69, 0.55)' }
+    const volDown = { key: '下跌量', color: 'rgba(43, 164, 113, 0.55)' }
+    expect(resolveOutputColor(volUp, true, 'green-up')).toBe('rgba(43, 164, 113, 0.55)')
+    expect(resolveOutputColor(volDown, true, 'green-up')).toBe('rgba(230, 69, 69, 0.55)')
+    expect(resolveOutputColor(volUp, true, 'red-up')).toBe('rgba(230, 69, 69, 0.55)')
+    expect(resolveOutputColor(volDown, true, 'red-up')).toBe('rgba(43, 164, 113, 0.55)')
+  })
 })

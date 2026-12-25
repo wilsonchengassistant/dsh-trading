@@ -247,15 +247,20 @@ export const MARKET_INTERVALS: Record<MarketId, string[]> = {
 /* ── Sort prefs store ──────────────────────────────────────────────── */
 
 const SORT_KEY = 'dshtrading.watchlist.sort.v1'
-export type WatchlistSortMode = 'default' | 'pct-desc' | 'pct-asc'
+export type WatchlistSortMode =
+  | 'default'
+  | 'pct-desc' | 'pct-asc'
+  | 'symbol-asc' | 'symbol-desc'
+  | 'name-asc' | 'name-desc'
 export interface WatchlistSortPrefs { rows: WatchlistSortMode; pinned: WatchlistSortMode }
 export type WatchlistSortZone = keyof WatchlistSortPrefs
 export interface WatchlistSortStoreApi extends WritableObservable<WatchlistSortPrefs> {
-  cycle(zone: WatchlistSortZone): WatchlistSortMode
+  cycle(zone: WatchlistSortZone, field?: 'pct' | 'symbol' | 'name'): WatchlistSortMode
   setZone(zone: WatchlistSortZone, mode: WatchlistSortMode): void
 }
 
-export const sanitizeSortMode = (raw: unknown): WatchlistSortMode => (raw === 'pct-desc' || raw === 'pct-asc' ? raw : 'default')
+const VALID_SORT_MODES = new Set<string>(['default', 'pct-desc', 'pct-asc', 'symbol-asc', 'symbol-desc', 'name-asc', 'name-desc'])
+export const sanitizeSortMode = (raw: unknown): WatchlistSortMode => (typeof raw === 'string' && VALID_SORT_MODES.has(raw) ? raw as WatchlistSortMode : 'default')
 
 export function createWatchlistSortStore(): WatchlistSortStoreApi {
   const p = readJson<{ rows?: unknown; pinned?: unknown }>(SORT_KEY, {})
@@ -271,9 +276,9 @@ export function createWatchlistSortStore(): WatchlistSortStoreApi {
       const next = sanitizeSortMode(mode)
       if (cur[zone] !== next) apply({ ...cur, [zone]: next })
     },
-    cycle(zone) {
+    cycle(zone, field = 'pct') {
       const cur = obs.getSnapshot()
-      const next = nextSortMode(cur[zone])
+      const next = nextSortMode(cur[zone], field)
       apply({ ...cur, [zone]: next })
       return next
     },

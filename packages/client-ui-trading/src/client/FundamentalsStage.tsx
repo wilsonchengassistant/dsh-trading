@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { FinancialIndicatorRow, FinancialReportGroup, FundamentalsPackage, StockFundamentals } from '@dshtrading/api'
+import type { FinancialIndicatorRow, FinancialReportGroup, ForecastSummary, FundamentalsPackage, ResearchReportItem, StockFundamentals } from '@dshtrading/api'
 import { fetchFundamentals } from './api.ts'
 import { readJson, type SelectionState } from './store.ts'
 import { fmtPrice, scaleLocaleOf } from './format.ts'
+import { resolveDisplayName } from './chart-shared.ts'
 import type { Instrument, MarketId } from './types.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import { IconReport } from './icons.tsx'
@@ -119,6 +120,227 @@ function SectionCard({ title, subtitle, children }: { title: string; subtitle?: 
   )
 }
 
+export type RatingTier = 'strong-buy' | 'buy' | 'hold' | 'sell' | 'strong-sell' | 'other'
+
+export interface RatingSegmentItem {
+  orgName: string
+  author?: string | undefined
+  publishDate?: string | undefined
+}
+
+export interface RatingSegment {
+  label: string
+  count: number
+  pct: number
+  tier: RatingTier
+  items?: readonly RatingSegmentItem[] | undefined
+}
+
+function classifyRatingTier(raw: string): { tier: RatingTier; rank: number } {
+  const s = raw.trim().toLowerCase()
+  if (/strong\s*buy|top\s*pick|conviction\s*buy/.test(s) || s.includes('强烈推荐') || s.includes('强力买入')) { // i18n-allow: 数据源评级关键词分类谓词，非 UI 文案
+    return { tier: 'strong-buy', rank: 0 }
+  }
+  if (/strong\s*sell/.test(s) || s.includes('强烈卖出') || s.includes('强力卖出')) { // i18n-allow: 数据源评级关键词分类谓词，非 UI 文案
+    return { tier: 'strong-sell', rank: 4 }
+  }
+  if (/under\s*perform|under\s*weight|reduce|sell|negative/.test(s) || s.includes('减持') || s.includes('卖出') || s.includes('跑输')) { // i18n-allow: 数据源评级关键词分类谓词，非 UI 文案
+    return { tier: 'sell', rank: 3 }
+  }
+  if (/out\s*perform|over\s*weight|accumulate|buy|positive|\badd\b/.test(s) || s.includes('买入') || s.includes('增持') || s.includes('推荐') || s.includes('跑赢')) { // i18n-allow: 数据源评级关键词分类谓词，非 UI 文案
+    return { tier: 'buy', rank: 1 }
+  }
+  if (/hold|neutral|equal[\s-]*weight|market\s*perform|sector\s*perform|peer\s*perform|in[\s-]*line|perform|mixed/.test(s) || s.includes('持有') || s.includes('中性') || s.includes('观望') || s.includes('同步')) { // i18n-allow: 数据源评级关键词分类谓词，非 UI 文案
+    return { tier: 'hold', rank: 2 }
+  }
+  return { tier: 'other', rank: 5 }
+}
+
+/**
+ * Compute rating percentage breakdown across analyst reports, keeping each firm's
+ * latest published rating so repeat updates from the same firm are not double-counted.
+ */
+export function computeReportRatingDistribution(
+  reports: readonly ResearchReportItem[] | undefined,
+): { segments: RatingSegment[]; totalFirms: number; totalReports: number } {
+  if (!reports || reports.length === 0) return { segments: [], totalFirms: 0, totalReports: 0 }
+  const latestByFirm = new Map<string, { rating: string; date: string; orgName: string; author?: string | undefined }>()
+  let totalReports = 0
+  for (const rep of reports) {
+    const rating = rep.rating?.trim()
+    if (!rating) continue
+    totalReports += 1
+    const orgName = rep.orgName?.trim() || rep.author?.trim() || rep.id
+    const firmKey = rep.orgName?.trim().toLowerCase() || `__id:${rep.id}`
+    const prev = latestByFirm.get(firmKey)
+    if (!prev || rep.publishDate > prev.date) {
+      latestByFirm.set(firmKey, {
+        rating,
+        date: rep.publishDate,
+        orgName,
+        ...(rep.author?.trim() ? { author: rep.author.trim() } : {}),
+      })
+    }
+  }
+  const totalFirms = latestByFirm.size
+  if (totalFirms === 0) return { segments: [], totalFirms: 0, totalReports }
+  const counts = new Map<string, { label: string; count: number; tier: RatingTier; rank: number; items: RatingSegmentItem[] }>()
+  for (const entry of latestByFirm.values()) {
+    const key = entry.rating.toLowerCase()
+    const item: RatingSegmentItem = {
+      orgName: entry.orgName,
+      ...(entry.author ? { author: entry.author } : {}),
+      ...(entry.date ? { publishDate: entry.date } : {}),
+    }
+    const existing = counts.get(key)
+    if (existing) {
+      existing.count += 1
+      existing.items.push(item)
+    } else {
+      const { tier, rank } = classifyRatingTier(entry.rating)
+      counts.set(key, { label: entry.rating, count: 1, tier, rank, items: [item] })
+    }
+  }
+  const segments = Array.from(counts.values())
+    .sort((a, b) => a.rank - b.rank || b.count - a.count || a.label.localeCompare(b.label))
+    .map(c => ({
+      label: c.label,
+      count: c.count,
+      pct: (c.count / totalFirms) * 100,
+      tier: c.tier,
+      items: [...c.items].sort((a, b) => (b.publishDate ?? '').localeCompare(a.publishDate ?? '') || a.orgName.localeCompare(b.orgName)),
+    }))
+  return { segments, totalFirms, totalReports }
+}
+
+/**
+ * Compute consensus rating percentage breakdown from ForecastSummary counts.
+ * Splits into 5 tiers when strongBuy/strongSell counts exist, otherwise 3 tiers.
+ */
+export function computeConsensusRatingDistribution(
+  forecast: ForecastSummary | undefined,
+  t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string,
+): { segments: RatingSegment[]; total: number } {
+  if (!forecast) return { segments: [], total: 0 }
+  const hasStrong = forecast.strongBuyRatingCount !== undefined || forecast.strongSellRatingCount !== undefined
+  const strongBuy = hasStrong ? Math.max(0, forecast.strongBuyRatingCount ?? 0) : 0
+  const buyTotal = Math.max(0, forecast.buyRatingCount ?? 0)
+  const buy = hasStrong ? Math.max(0, buyTotal - strongBuy) : buyTotal
+  const hold = Math.max(0, forecast.holdRatingCount ?? 0)
+  const strongSell = hasStrong ? Math.max(0, forecast.strongSellRatingCount ?? 0) : 0
+  const sellTotal = Math.max(0, forecast.sellRatingCount ?? 0)
+  const sell = hasStrong ? Math.max(0, sellTotal - strongSell) : sellTotal
+  const raw: Array<{ label: string; count: number; tier: RatingTier }> = [
+    ...(hasStrong ? [{ label: t('fund.reports.rating.strongBuy'), count: strongBuy, tier: 'strong-buy' as const }] : []),
+    { label: t('fund.reports.rating.buy'), count: buy, tier: 'buy' },
+    { label: t('fund.reports.rating.hold'), count: hold, tier: 'hold' },
+    { label: t('fund.reports.rating.sell'), count: sell, tier: 'sell' },
+    ...(hasStrong ? [{ label: t('fund.reports.rating.strongSell'), count: strongSell, tier: 'strong-sell' as const }] : []),
+  ]
+  const total = raw.reduce((sum, r) => sum + r.count, 0)
+  if (total === 0) return { segments: [], total: 0 }
+  const segments = raw
+    .filter(r => r.count > 0)
+    .map(r => ({ label: r.label, count: r.count, pct: (r.count / total) * 100, tier: r.tier }))
+  return { segments, total }
+}
+
+export function RatingDistributionBar({ title, meta, segments, noBreakdownText }: {
+  title: string
+  meta: string
+  segments: readonly RatingSegment[]
+  noBreakdownText: string
+}) {
+  const [hoveredLabel, setHoveredLabel] = useState<string | null>(null)
+  const hoveredIndex = hoveredLabel === null ? -1 : segments.findIndex(s => s.label === hoveredLabel)
+  const hovered = hoveredIndex >= 0 ? segments[hoveredIndex] : undefined
+  let midPct = 50
+  if (hovered !== undefined) {
+    let before = 0
+    for (let i = 0; i < hoveredIndex; i++) before += segments[i]!.pct
+    midPct = before + hovered.pct / 2
+  }
+  const popoverStyle: React.CSSProperties = midPct > 65
+    ? { right: 0 }
+    : midPct < 35
+      ? { left: 0 }
+      : { left: `${midPct}%`, transform: 'translateX(-50%)' }
+
+  return (
+    <div
+      className={css.ratingBarBlock}
+      data-dshtrading-rating-bar=""
+      onMouseLeave={() => setHoveredLabel(null)}
+    >
+      <div className={css.ratingBarHeader}>
+        <span className={css.ratingBarTitle}>{title}</span>
+        <span className={css.ratingBarMeta}>{meta}</span>
+      </div>
+      <div className={css.ratingBarAnchor}>
+        <div className={css.ratingStackedBar} role="img" aria-label={`${title}: ${segments.map(s => `${s.label} ${s.pct.toFixed(1)}%`).join(', ')}`}>
+          {segments.map(seg => {
+            const active = hoveredLabel === seg.label
+            return (
+              <div
+                key={seg.label}
+                className={css.ratingSegment}
+                data-tier={seg.tier}
+                data-active={active ? 'true' : undefined}
+                style={{ width: `${seg.pct}%` }}
+                tabIndex={0}
+                aria-label={`${seg.label}: ${seg.pct.toFixed(1)}% (${seg.count})`}
+                onMouseEnter={() => setHoveredLabel(seg.label)}
+                onFocus={() => setHoveredLabel(seg.label)}
+                onBlur={() => setHoveredLabel(cur => (cur === seg.label ? null : cur))}
+              >
+                {seg.pct >= 10 ? `${Math.round(seg.pct)}%` : ''}
+              </div>
+            )
+          })}
+        </div>
+        {hovered !== undefined && (
+          <div className={css.ratingHoverCard} style={popoverStyle} role="tooltip" data-dshtrading-rating-tooltip="">
+            <div className={css.ratingHoverHead}>
+              <span className={css.ratingDot} data-tier={hovered.tier} aria-hidden="true" />
+              <span className={css.ratingHoverTitle}>{hovered.label}</span>
+              <span className={css.ratingHoverPct}>{hovered.pct.toFixed(1)}% ({hovered.count})</span>
+            </div>
+            {hovered.items && hovered.items.length > 0 ? (
+              <div className={css.ratingHoverList}>
+                {hovered.items.map((item, idx) => (
+                  <div key={`${item.orgName}-${item.publishDate ?? ''}-${idx}`} className={css.ratingHoverRow}>
+                    <span className={css.ratingHoverWho}>
+                      <span className={css.ratingHoverFirm}>{item.orgName}</span>
+                      {item.author && <span className={css.ratingHoverAuthor}>{item.author}</span>}
+                    </span>
+                    {item.publishDate && <span className={css.ratingHoverDate}>{item.publishDate}</span>}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className={css.ratingHoverEmpty}>{noBreakdownText}</div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className={css.ratingLegend}>
+        {segments.map(seg => (
+          <span
+            key={seg.label}
+            className={css.ratingLegendItem}
+            data-active={hoveredLabel === seg.label ? 'true' : undefined}
+            onMouseEnter={() => setHoveredLabel(seg.label)}
+          >
+            <span className={css.ratingDot} data-tier={seg.tier} aria-hidden="true" />
+            <span className={css.ratingLegendLabel}>{seg.label}</span>
+            <span className={css.ratingLegendVal}>{seg.pct.toFixed(1)}% ({seg.count})</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function StatBoxes({ items, compact = false, style }: {
   items: ReadonlyArray<{ label: string; value: ReactNode; accent?: 'accent' | 'warn' | undefined; valueClass?: string | undefined }>
   compact?: boolean
@@ -138,11 +360,26 @@ function StatBoxes({ items, compact = false, style }: {
   )
 }
 
+function resolveFundamentalsCurrency(
+  market: MarketId,
+  matrixCurrency?: string,
+  stockCurrency?: string,
+): { code: string; symbol: string } {
+  const raw = (matrixCurrency || stockCurrency || '').trim().toUpperCase()
+  const code = raw || (market === 'us' ? 'USD' : market === 'hk' ? 'HKD' : 'CNY')
+  const symbol = code === 'USD' ? '$' : code === 'HKD' ? 'HK$' : code === 'CNY' || code === 'RMB' ? '¥' : `${code} `
+  return { code, symbol }
+}
+
+const KNOWN_FUND_GROUPS: ReadonlySet<string> = new Set(['per_share', 'profitability', 'growth', 'cash_debt'])
+const KNOWN_FUND_ROWS: ReadonlySet<string> = new Set([
+  'bps', 'basic_eps', 'diluted_eps', 'dividend_ps', 'operating_cash_flow_ps',
+  'gross_margin', 'net_margin', 'roe', 'roa', 'revenue', 'net_profit', 'deduct_net_profit', 'debt_to_asset_ratio',
+])
+
 export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
   const numLocale = scaleLocaleOf(t)
   const fv = (val: number | undefined, unit?: string, isRatio = false): string => formatVal(val, unit, isRatio, numLocale)
-  const yiCny = (amount: number): string => t('fund.unit.yiCny', { n: (amount / (numLocale === 'zh' ? 1e8 : 1e6)).toFixed(2) })
-  const wanCny = (amount: number): string => t('fund.unit.wanCny', { n: (amount / (numLocale === 'zh' ? 1e4 : 1e3)).toFixed(2) })
   const holdersWan = (count: number): string => t('fund.unit.holders', { n: (count / (numLocale === 'zh' ? 1e4 : 1e3)).toFixed(2) })
 
   const hookInstrument = useSelection?.(s => s.instrument)
@@ -185,6 +422,16 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
   const matrix = data?.matrix
   const stock = (data?.stock ?? data) as unknown as StockFundamentals
   const { crypto, profile, forecast, reports, mainOperations, shareholders, dividends, splits, buybacks, holderSummary, efficiency, insiderTrades, institutionalHoldings } = data ?? {}
+  const currency = resolveFundamentalsCurrency(market, matrix?.currency, (stock as { currency?: string } | undefined)?.currency)
+  const yiCur = (amount: number): string => t('fund.unit.yiCny', { sym: currency.symbol, n: (amount / (numLocale === 'zh' ? 1e8 : 1e6)).toFixed(2) })
+  const wanCur = (amount: number): string => t('fund.unit.wanCny', { sym: currency.symbol, n: (amount / (numLocale === 'zh' ? 1e4 : 1e3)).toFixed(2) })
+  const groupTitleOf = (g: FinancialReportGroup): string => (KNOWN_FUND_GROUPS.has(g.id) ? t(`fund.group.${g.id}` as MarketLocaleKey) : g.title)
+  const rowNameOf = (r: FinancialIndicatorRow): string => (KNOWN_FUND_ROWS.has(r.id) ? t(`fund.row.${r.id}` as MarketLocaleKey) : r.name)
+  const rowUnitOf = (unit?: string): string | undefined => {
+    if (!unit) return undefined
+    if (numLocale === 'en' && (unit === '元' || unit === 'CNY')) return 'CNY' // i18n-allow: 数据源货币单位规范化匹配键
+    return unit
+  }
 
   const displayGroups = useMemo<FinancialReportGroup[]>(() => {
     if (!matrix?.groups) return []
@@ -259,7 +506,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
       <div className={css.topBar}>
         <div className={css.symbolInfo}>
           <span className={css.symbolCode}>{symbol}</span>
-          <span className={css.symbolName}>{stock?.name ?? profile?.name ?? symbol}</span>
+          <span className={css.symbolName}>{resolveDisplayName({ market, symbol, name: stock?.name ?? profile?.name, ...(profile?.nameEn ? { nameEn: profile.nameEn } : {}) }, undefined, symbol, numLocale)}</span>
           <span className={cx(ui.badge('accent'), css.marketBadge)}>{market}</span>
         </div>
         <div className={css.valuationPills}>
@@ -308,10 +555,18 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
                     </button>
                   </div>
                   <div className={css.chartLegend}>
-                    <div className={css.legendItem}><span className={css.legendBarBox} /><span>{activeIndicatorRow.name} {activeIndicatorRow.unit ? `(${activeIndicatorRow.unit})` : ''}</span></div>
+                    <div className={css.legendItem}><span className={css.legendBarBox} /><span>{rowNameOf(activeIndicatorRow)} {rowUnitOf(activeIndicatorRow.unit) ? `(${rowUnitOf(activeIndicatorRow.unit)})` : ''}</span></div>
                     {showYoY && <div className={css.legendItem}><span className={css.legendLineBox} /><span>{t('fund.chart.yoyLegend')}</span></div>}
                   </div>
-                  <FundamentalsSvgChart row={activeIndicatorRow} periods={matrix.periods} showYoY={showYoY} />
+                  <FundamentalsSvgChart
+                    row={activeIndicatorRow}
+                    periods={matrix.periods}
+                    showYoY={showYoY}
+                    valueLabel={rowNameOf(activeIndicatorRow)}
+                    unitLabel={rowUnitOf(activeIndicatorRow.unit)}
+                    formatValue={fv}
+                    yoyLabel={t('fund.chart.yoyLegend')}
+                  />
                 </div>
               )}
 
@@ -340,6 +595,9 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
                             onToggleGroup={() => setCollapsedGroups(prev => ({ ...prev, [group.id]: !prev[group.id] }))}
                             onSelectIndicator={setSelectedIndicatorId}
                             formatValue={fv}
+                            groupTitleOf={groupTitleOf}
+                            rowNameOf={rowNameOf}
+                            rowUnitOf={rowUnitOf}
                           />
                         ))}
                       </tbody>
@@ -357,16 +615,16 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
               {forecast?.items && forecast.items.length > 0 ? (
                 <>
                   <StatBoxes compact items={[
-                    { label: t('fund.forecast.epsCurrent'), value: forecast.epsCurrentYear !== undefined ? `¥${forecast.epsCurrentYear.toFixed(2)}` : '--', accent: 'accent' },
-                    { label: t('fund.forecast.epsNext'), value: forecast.epsNextYear !== undefined ? `¥${forecast.epsNextYear.toFixed(2)}` : '--', accent: 'warn' },
-                    { label: t('fund.forecast.targetPrice'), value: forecast.targetPriceAvg !== undefined ? `¥${fmtPrice(forecast.targetPriceAvg)}` : '--' },
+                    { label: t('fund.forecast.epsCurrent'), value: forecast.epsCurrentYear !== undefined ? `${currency.symbol}${forecast.epsCurrentYear.toFixed(2)}` : '--', accent: 'accent' },
+                    { label: t('fund.forecast.epsNext'), value: forecast.epsNextYear !== undefined ? `${currency.symbol}${forecast.epsNextYear.toFixed(2)}` : '--', accent: 'warn' },
+                    { label: t('fund.forecast.targetPrice'), value: forecast.targetPriceAvg !== undefined ? `${currency.symbol}${fmtPrice(forecast.targetPriceAvg)}` : '--' },
                     { label: t('fund.forecast.orgCount'), value: `${forecast.totalOrgs ?? forecast.items.length} ${t('fund.unit.orgs')}` },
                   ]} />
                   {renderTable(forecast.items, [
                     { key: 'year', header: t('fund.forecast.col.year'), render: it => <strong>{it.year}</strong> },
-                    { key: 'eps', header: t('fund.forecast.col.eps'), render: it => <span className={css.valAccent}>¥{it.eps.toFixed(2)}</span> },
-                    { key: 'rev', header: t('fund.forecast.col.revenue'), format: it => fv(it.revenue * 1e8) },
-                    { key: 'np', header: t('fund.forecast.col.netProfit'), format: it => fv(it.netProfit * 1e8) },
+                    { key: 'eps', header: t('fund.forecast.col.eps', { currency: currency.code }), render: it => <span className={css.valAccent}>{currency.symbol}{it.eps.toFixed(2)}</span> },
+                    { key: 'rev', header: t('fund.forecast.col.revenue', { currency: currency.code }), format: it => fv(it.revenue * 1e8) },
+                    { key: 'np', header: t('fund.forecast.col.netProfit', { currency: currency.code }), format: it => fv(it.netProfit * 1e8) },
                     { key: 'orgs', header: t('fund.forecast.col.orgs'), format: it => `${it.orgCount ?? '--'} ${t('fund.unit.orgs')}` },
                   ], it => String(it.year), 'fund.forecast.empty', 14)}
                 </>
@@ -374,28 +632,59 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
             </SectionCard>
           )}
 
-          {activeNav === 'reports' && (
-            <SectionCard title={t('fund.reports.title')} subtitle={t('fund.reports.subtitle')}>
-              {reports && reports.length > 0 ? (
-                <div className={css.reportsList}>
-                  {reports.map(rep => (
-                    <div key={rep.id} className={css.reportItemCard}>
-                      <div className={css.reportTopRow}>
-                        <span className={css.reportOrg}>{rep.orgName}</span>
-                        {rep.rating && <span className={ui.badge('accent')}>{rep.rating}</span>}
-                        <span className={css.reportDate}>{rep.publishDate}</span>
+          {activeNav === 'reports' && (() => {
+            const reportDist = computeReportRatingDistribution(reports)
+            const consensusDist = computeConsensusRatingDistribution(forecast, t)
+            const hasAnyBar = reportDist.segments.length > 0 || consensusDist.segments.length > 0
+            const hasReports = Boolean(reports && reports.length > 0)
+            return (
+              <SectionCard title={t('fund.reports.title')} subtitle={t('fund.reports.subtitle')}>
+                {hasAnyBar && (
+                  <div className={css.ratingSummaryCard} data-dshtrading-rating-summary="">
+                    {reportDist.segments.length > 0 && (
+                      <RatingDistributionBar
+                        title={t('fund.reports.ratingDist.title')}
+                        meta={reportDist.totalFirms === reportDist.totalReports
+                          ? t('fund.reports.ratingDist.firms', { firms: reportDist.totalFirms })
+                          : t('fund.reports.ratingDist.firmsAndReports', { firms: reportDist.totalFirms, reports: reportDist.totalReports })}
+                        segments={reportDist.segments}
+                        noBreakdownText={t('fund.reports.ratingDist.noBreakdown')}
+                      />
+                    )}
+                    {reportDist.segments.length > 0 && consensusDist.segments.length > 0 && (
+                      <hr className={css.ratingDivider} />
+                    )}
+                    {consensusDist.segments.length > 0 && (
+                      <RatingDistributionBar
+                        title={t('fund.reports.ratingDist.consensus')}
+                        meta={t('fund.reports.ratingDist.analysts', { n: consensusDist.total })}
+                        segments={consensusDist.segments}
+                        noBreakdownText={t('fund.reports.ratingDist.noBreakdown')}
+                      />
+                    )}
+                  </div>
+                )}
+                {hasReports ? (
+                  <div className={css.reportsList}>
+                    {reports!.map(rep => (
+                      <div key={rep.id} className={css.reportItemCard}>
+                        <div className={css.reportTopRow}>
+                          <span className={css.reportOrg}>{rep.orgName}</span>
+                          {rep.rating && <span className={ui.badge('accent')}>{rep.rating}</span>}
+                          <span className={css.reportDate}>{rep.publishDate}</span>
+                        </div>
+                        <div className={css.reportTitle}>
+                          {rep.url ? <a href={rep.url} target="_blank" rel="noreferrer" className={css.inheritLink}>{rep.title} ↗</a> : rep.title}
+                        </div>
+                        {rep.summary && <p className={css.reportSummary}>{rep.summary}</p>}
+                        {rep.author && <div className={css.reportAuthor}>{t('fund.reports.analyst', { author: rep.author })}</div>}
                       </div>
-                      <div className={css.reportTitle}>
-                        {rep.url ? <a href={rep.url} target="_blank" rel="noreferrer" className={css.inheritLink}>{rep.title} ↗</a> : rep.title}
-                      </div>
-                      {rep.summary && <p className={css.reportSummary}>{rep.summary}</p>}
-                      {rep.author && <div className={css.reportAuthor}>{t('fund.reports.analyst', { author: rep.author })}</div>}
-                    </div>
-                  ))}
-                </div>
-              ) : emptyNote('fund.reports.empty')}
-            </SectionCard>
-          )}
+                    ))}
+                  </div>
+                ) : emptyNote('fund.reports.empty')}
+              </SectionCard>
+            )
+          })()}
 
           {activeNav === 'valuation' && (
             <SectionCard title={t('fund.valuation.title')} subtitle={t('fund.valuation.subtitle')}>
@@ -436,7 +725,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
               </div>
               {renderTable(filteredSegments, [
                 { key: 'seg', header: t('fund.segments.col.segment'), render: s => <strong>{s.segmentName}</strong> },
-                { key: 'rev', header: t('fund.segments.col.revenue'), format: s => fv(s.revenue) },
+                { key: 'rev', header: t('fund.segments.col.revenue', { currency: currency.code }), format: s => fv(s.revenue) },
                 {
                   key: 'ratio',
                   header: t('fund.segments.col.revenueRatio'),
@@ -447,7 +736,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
                     </div>
                   ),
                 },
-                { key: 'gp', header: t('fund.segments.col.profit'), format: s => (s.grossProfit ? fv(s.grossProfit) : '--') },
+                { key: 'gp', header: t('fund.segments.col.profit', { currency: currency.code }), format: s => (s.grossProfit ? fv(s.grossProfit) : '--') },
                 {
                   key: 'gm',
                   header: t('fund.segments.col.grossMargin'),
@@ -487,7 +776,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
                 <StatBoxes compact items={[
                   { label: t('fund.holders.totalHolders'), value: holderSummary.totalHolders ? holdersWan(holderSummary.totalHolders) : '--', accent: 'accent' },
                   { label: t('fund.holders.avgShares'), value: holderSummary.avgFreeShares ? t('fund.unit.shares', { n: holderSummary.avgFreeShares.toLocaleString() }) : '--' },
-                  { label: t('fund.holders.avgValue'), value: holderSummary.avgHoldAmount ? wanCny(holderSummary.avgHoldAmount) : '--' },
+                  { label: t('fund.holders.avgValue'), value: holderSummary.avgHoldAmount ? wanCur(holderSummary.avgHoldAmount) : '--' },
                   { label: t('fund.holders.concentration'), value: holderSummary.concentration ?? t('fund.holders.moderate'), accent: 'warn' },
                 ]} />
               )}
@@ -532,7 +821,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
                 { key: 'type', header: t('fund.institutional.col.type'), render: i => <span className={ui.badge('accent')}>{i.orgType}</span> },
                 { key: 'shares', header: t('fund.institutional.col.shares'), format: i => (i.holdingShares ? fv(i.holdingShares) : '--') },
                 { key: 'ratio', header: t('fund.institutional.col.ratio'), format: i => (i.holdingRatio ? `${i.holdingRatio.toFixed(2)}%` : '--') },
-                { key: 'val', header: t('fund.institutional.col.value'), format: i => (i.marketCap ? yiCny(i.marketCap) : '--') },
+                { key: 'val', header: t('fund.institutional.col.value', { currency: currency.code }), format: i => (i.marketCap ? yiCur(i.marketCap) : '--') },
                 {
                   key: 'chg',
                   header: t('fund.institutional.col.change'),
@@ -579,7 +868,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
               {renderTable(dividends, [
                 { key: 'year', header: t('fund.dividends.col.year'), render: d => <strong>{d.planYear}</strong> },
                 { key: 'plan', header: t('fund.dividends.col.plan'), format: d => d.dividendPlan },
-                { key: 'cash', header: t('fund.dividends.col.cash'), render: d => <span className={css.valAccent}>{d.cashDividend !== undefined ? `¥${d.cashDividend.toFixed(3)}` : '--'}</span> },
+                { key: 'cash', header: t('fund.dividends.col.cash', { currency: currency.code }), render: d => <span className={css.valAccent}>{d.cashDividend !== undefined ? `${currency.symbol}${d.cashDividend.toFixed(3)}` : '--'}</span> },
                 { key: 'ex', header: t('fund.dividends.col.exDate'), format: d => d.exDividendDate ?? '--' },
                 { key: 'rec', header: t('fund.dividends.col.recordDate'), format: d => d.recordDate ?? '--' },
               ], (d, i) => d.planYear + i, 'fund.dividends.empty')}
@@ -590,7 +879,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
             <SectionCard title={t('fund.buybacks.title')} subtitle={t('fund.buybacks.subtitle')}>
               {renderTable(buybacks, [
                 { key: 'date', header: t('fund.buybacks.col.date'), render: b => <strong>{b.date}</strong> },
-                { key: 'amt', header: t('fund.buybacks.col.amount'), format: b => (b.buybackAmount ? yiCny(b.buybackAmount) : '--') },
+                { key: 'amt', header: t('fund.buybacks.col.amount'), format: b => (b.buybackAmount ? yiCur(b.buybackAmount) : '--') },
                 { key: 'sh', header: t('fund.buybacks.col.shares'), format: b => (b.buybackShares ? fv(b.buybackShares) : '--') },
                 { key: 'pr', header: t('fund.buybacks.col.priceRange'), format: b => b.priceRange ?? '--' },
                 { key: 'st', header: t('fund.buybacks.col.status'), render: b => <span className={ui.badge('accent')}>{b.status}</span> },
@@ -613,7 +902,7 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
   )
 }
 
-function GroupFragment({ group, periods, isCollapsed, selectedIndicatorId, onToggleGroup, onSelectIndicator, formatValue }: {
+function GroupFragment({ group, periods, isCollapsed, selectedIndicatorId, onToggleGroup, onSelectIndicator, formatValue, groupTitleOf, rowNameOf, rowUnitOf }: {
   group: FinancialReportGroup
   periods: string[]
   isCollapsed?: boolean
@@ -621,18 +910,23 @@ function GroupFragment({ group, periods, isCollapsed, selectedIndicatorId, onTog
   onToggleGroup: () => void
   onSelectIndicator: (id: string) => void
   formatValue: (val: number | undefined, unit?: string, isRatio?: boolean) => string
+  groupTitleOf: (group: FinancialReportGroup) => string
+  rowNameOf: (row: FinancialIndicatorRow) => string
+  rowUnitOf: (unit?: string) => string | undefined
 }) {
   return (
     <>
       <tr className={css.groupRow} onClick={onToggleGroup}>
-        <td colSpan={periods.length + 1}><span>{isCollapsed ? '▶' : '▼'} {group.title}</span></td>
+        <td colSpan={periods.length + 1}><span>{isCollapsed ? '▶' : '▼'} {groupTitleOf(group)}</span></td>
       </tr>
-      {!isCollapsed && group.rows.map(row => (
+      {!isCollapsed && group.rows.map(row => {
+        const unitLabel = rowUnitOf(row.unit)
+        return (
         <tr key={row.id} className={css.indicatorRow} data-active={row.id === selectedIndicatorId ? 'true' : undefined} onClick={() => onSelectIndicator(row.id)}>
           <td>
             <div className={css.indicatorName}>
               <span className={css.indicatorDot} />
-              <span>{row.name} {row.unit ? `(${row.unit})` : ''}</span>
+              <span>{rowNameOf(row)} {unitLabel ? `(${unitLabel})` : ''}</span>
             </div>
           </td>
           {periods.map(p => {
@@ -646,12 +940,30 @@ function GroupFragment({ group, periods, isCollapsed, selectedIndicatorId, onTog
             )
           })}
         </tr>
-      ))}
+        )
+      })}
     </>
   )
 }
 
-function FundamentalsSvgChart({ row, periods, showYoY }: { row: FinancialIndicatorRow; periods: string[]; showYoY: boolean }) {
+export function FundamentalsSvgChart({
+  row,
+  periods,
+  showYoY,
+  valueLabel,
+  unitLabel,
+  formatValue,
+  yoyLabel,
+}: {
+  row: FinancialIndicatorRow
+  periods: string[]
+  showYoY: boolean
+  valueLabel?: string | undefined
+  unitLabel?: string | undefined
+  formatValue?: ((val: number | undefined, unit?: string, isRatio?: boolean) => string) | undefined
+  yoyLabel?: string | undefined
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const vals = periods.map(p => row.values[p]?.value ?? 0)
   const yoys = periods.map(p => row.values[p]?.changePercent ?? 0)
   const valRange = Math.max(...vals, 0.001) - Math.min(...vals, 0) || 1
@@ -661,33 +973,108 @@ function FundamentalsSvgChart({ row, periods, showYoY }: { row: FinancialIndicat
   const chartW = width - padX * 2, chartH = height - padTop - padBottom
   const step = periods.length > 1 ? chartW / (periods.length - 1) : chartW / 2
   const barW = Math.min(24, Math.max(12, step * 0.45))
+  const hitW = periods.length > 1 ? Math.max(barW + 8, step) : chartW
   const yoyY = (i: number) => padTop + chartH - (((yoys[i] ?? 0) - minYoy) / yoyRange) * chartH
   const points = periods.map((_, i) => `${padX + i * step},${yoyY(i)}`).join(' ')
+  const hoveredPeriod = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < periods.length ? periods[hoverIdx] : undefined
+  const hoveredCell = hoveredPeriod !== undefined ? row.values[hoveredPeriod] : undefined
+  const hoveredPct = hoverIdx !== null ? ((padX + hoverIdx * step) / width) * 100 : 50
+  const popoverStyle: React.CSSProperties = hoveredPct > 65
+    ? { right: 8 }
+    : hoveredPct < 35
+      ? { left: 8 }
+      : { left: `${hoveredPct}%`, transform: 'translateX(-50%)' }
+  const fmtVal = formatValue ?? ((v: number | undefined) => (v === undefined ? '--' : formatScaled(v, 'en')))
+  const formattedVal = hoveredCell !== undefined
+    ? `${fmtVal(hoveredCell.value, row.unit)}${unitLabel && unitLabel !== '%' ? ` ${unitLabel}` : ''}`
+    : '--'
+  const changeInfo = formatChange(hoveredCell?.changePercent)
 
   return (
-    <div className={css.svgChartWrap}>
+    <div className={css.svgChartWrap} onMouseLeave={() => setHoverIdx(null)}>
       <svg viewBox={`0 0 ${width} ${height}`} className={css.svgChart} preserveAspectRatio="none">
         <line x1={padX} y1={padTop + chartH} x2={width - padX} y2={padTop + chartH} stroke="var(--dsw-futu-border-default)" strokeWidth="1" />
         <line x1={padX} y1={padTop + chartH / 2} x2={width - padX} y2={padTop + chartH / 2} stroke="var(--dsw-futu-border-default)" strokeWidth="1" strokeDasharray="3,3" />
+        {hoverIdx !== null && hoveredPeriod !== undefined && (
+          <rect
+            className={css.svgHitBand}
+            x={padX + hoverIdx * step - Math.min(hitW, barW + 16) / 2}
+            y={padTop}
+            width={Math.min(hitW, barW + 16)}
+            height={chartH}
+            rx="3"
+          />
+        )}
         {periods.map((p, i) => {
           const cxPos = padX + i * step
           const barH = Math.max(2, ((vals[i] ?? 0) / valRange) * chartH)
+          const active = hoverIdx === i
           return (
             <g key={`bar-${p}`}>
-              <rect x={cxPos - barW / 2} y={padTop + chartH - barH} width={barW} height={barH} fill="var(--dsw-futu-accent)" rx="3" opacity="0.85" />
-              <text x={cxPos} y={height - 6} fontSize="10" textAnchor="middle" fill="var(--dsw-futu-text-muted)">{p}</text>
+              <rect
+                className={css.svgBar}
+                x={cxPos - barW / 2}
+                y={padTop + chartH - barH}
+                width={barW}
+                height={barH}
+                fill="var(--dsw-futu-accent)"
+                rx="3"
+                opacity={hoverIdx === null ? 0.85 : active ? 1 : 0.45}
+              />
+              <text x={cxPos} y={height - 6} fontSize="10" textAnchor="middle" fill={active ? 'var(--dsw-futu-text-primary)' : 'var(--dsw-futu-text-muted)'}>{p}</text>
             </g>
           )
         })}
         {showYoY && periods.length > 1 && (
           <>
-            <polyline points={points} fill="none" stroke="var(--dsw-futu-vwap)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            {periods.map((p, i) => (
-              <circle key={`dot-${p}`} cx={padX + i * step} cy={yoyY(i)} r="3.5" fill="var(--dsw-futu-bg-surface)" stroke="var(--dsw-futu-vwap)" strokeWidth="2" />
-            ))}
+            <polyline points={points} fill="none" stroke="var(--dsw-futu-vwap)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
+            {periods.map((p, i) => {
+              const active = hoverIdx === i
+              return (
+                <circle
+                  key={`dot-${p}`}
+                  cx={padX + i * step}
+                  cy={yoyY(i)}
+                  r={active ? 5 : 3.5}
+                  fill={active ? 'var(--dsw-futu-vwap)' : 'var(--dsw-futu-bg-surface)'}
+                  stroke="var(--dsw-futu-vwap)"
+                  strokeWidth="2"
+                  pointerEvents="none"
+                />
+              )
+            })}
           </>
         )}
+        {periods.map((p, i) => (
+          <rect
+            key={`hit-${p}`}
+            className={css.svgHitRect}
+            data-period-hit={p}
+            x={padX + i * step - hitW / 2}
+            y={padTop}
+            width={hitW}
+            height={chartH + padBottom}
+            tabIndex={0}
+            aria-label={`${p}: ${fmtVal(row.values[p]?.value, row.unit)}`}
+            onMouseEnter={() => setHoverIdx(i)}
+            onFocus={() => setHoverIdx(i)}
+            onBlur={() => setHoverIdx(cur => (cur === i ? null : cur))}
+          />
+        ))}
       </svg>
+      {hoveredPeriod !== undefined && (
+        <div className={css.svgHoverCard} style={popoverStyle} role="tooltip" data-dshtrading-fund-chart-tooltip="">
+          <div className={css.svgHoverPeriod}>{hoveredPeriod}</div>
+          <div className={css.svgHoverRow}>
+            <span className={css.svgHoverLabel}>{valueLabel ?? row.name}</span>
+            <span className={css.svgHoverVal}>{formattedVal}</span>
+          </div>
+          <div className={css.svgHoverRow}>
+            <span className={css.svgHoverLabel}>{yoyLabel ?? 'YoY (%)'}</span>
+            <span className={cx(css.svgHoverVal, changeInfo.cls)}>{changeInfo.text}</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

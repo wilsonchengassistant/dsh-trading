@@ -10,6 +10,8 @@
 import type { Instrument } from './types.ts'
 import type { WatchlistSortMode } from './store.ts'
 
+export type WatchlistSortField = 'pct' | 'symbol' | 'name'
+
 export interface WatchlistOrderInput {
   /** 当前视图的候选行（页签/分组过滤后）。 */
   rows: readonly Instrument[]
@@ -18,6 +20,8 @@ export interface WatchlistOrderInput {
   sort: { rows: WatchlistSortMode; pinned: WatchlistSortMode }
   /** 行 → 涨跌幅（undefined = 未知）。 */
   pctOf(row: Instrument): number | undefined
+  /** 行 → 展示名称（供按名称排序；缺省用 row.name ?? row.symbol）。 */
+  nameOf?(row: Instrument): string
   /** 行 → 键（`market:symbol`）。 */
   keyOf(row: Instrument): string
 }
@@ -29,13 +33,34 @@ export interface WatchlistOrderResult {
   rest: Instrument[]
 }
 
+const compareText = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+
 function sortByMode(
   rows: readonly Instrument[],
   mode: WatchlistSortMode,
   pctOf: (row: Instrument) => number | undefined,
+  nameOf: (row: Instrument) => string,
 ): Instrument[] {
   const list = [...rows]
   if (mode === 'default' || list.length < 2) return list
+  if (mode === 'symbol-asc' || mode === 'symbol-desc') {
+    const ranked = list.map((row, index) => ({ row, index, val: row.symbol }))
+    ranked.sort((left, right) => {
+      const cmp = compareText(left.val, right.val)
+      if (cmp === 0) return left.index - right.index
+      return mode === 'symbol-asc' ? cmp : -cmp
+    })
+    return ranked.map(entry => entry.row)
+  }
+  if (mode === 'name-asc' || mode === 'name-desc') {
+    const ranked = list.map((row, index) => ({ row, index, val: nameOf(row) }))
+    ranked.sort((left, right) => {
+      const cmp = compareText(left.val, right.val)
+      if (cmp === 0) return left.index - right.index
+      return mode === 'name-asc' ? cmp : -cmp
+    })
+    return ranked.map(entry => entry.row)
+  }
   const ranked = list.map((row, index) => ({ row, index, pct: pctOf(row) }))
   ranked.sort((left, right) => {
     if (left.pct === undefined || right.pct === undefined) {
@@ -57,13 +82,16 @@ export function orderWatchlistRows(input: WatchlistOrderInput): WatchlistOrderRe
     if (pinnedKeys.has(input.keyOf(row))) pinnedRows.push(row)
     else restRows.push(row)
   }
+  const nameOf = input.nameOf ?? ((row: Instrument) => row.name ?? row.symbol)
   return {
-    pinned: sortByMode(pinnedRows, input.sort.pinned, input.pctOf),
-    rest: sortByMode(restRows, input.sort.rows, input.pctOf),
+    pinned: sortByMode(pinnedRows, input.sort.pinned, input.pctOf, nameOf),
+    rest: sortByMode(restRows, input.sort.rows, input.pctOf, nameOf),
   }
 }
 
 /** 三态循环（表头点击的下一步）；UI 与测试同源，避免两处各写一遍顺序。 */
-export function nextSortMode(mode: WatchlistSortMode): WatchlistSortMode {
+export function nextSortMode(mode: WatchlistSortMode, field: WatchlistSortField = 'pct'): WatchlistSortMode {
+  if (field === 'symbol') return mode === 'symbol-asc' ? 'symbol-desc' : mode === 'symbol-desc' ? 'default' : 'symbol-asc'
+  if (field === 'name') return mode === 'name-asc' ? 'name-desc' : mode === 'name-desc' ? 'default' : 'name-asc'
   return mode === 'default' ? 'pct-desc' : mode === 'pct-desc' ? 'pct-asc' : 'default'
 }

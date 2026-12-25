@@ -12,6 +12,8 @@ import { entryMeta, formBadgeKey, resolveAssetClass, type InstrumentMeta } from 
 import { inferInputMarket, MARKET_TAB_KEY, normalizeSymbolInput } from './market-vocab.ts'
 import { IconClose, IconPlus, IconRename, IconTrash } from './icons.tsx'
 import { GroupMembershipPopover } from './WatchlistGroups.tsx'
+import { resolveDisplayName } from './chart-shared.ts'
+import { uiLocaleOf } from './format.ts'
 import { useEscapeKey } from './ui-kit.tsx'
 import css from './watchlist-manager.module.css'
 
@@ -79,6 +81,7 @@ export function WatchlistManager({
   }, [])
   useEscapeKey(true, onClose)
 
+  const numLocale = uiLocaleOf(t)
   const allRows = useMemo(() => markets.flatMap(m => rowsFor(watchlists, m)), [markets, watchlists])
   const groupCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -230,7 +233,7 @@ export function WatchlistManager({
                         >
                           <span className={css.suggestionSymbol}>{entry.symbol}</span>
                           {badge !== null && <span className={css.formBadge}>{t(badge)}</span>}
-                          <span className={css.suggestionName}>{entry.name}</span>
+                          <span className={css.suggestionName}>{resolveDisplayName(entry, undefined, entry.symbol, numLocale)}</span>
                           <span className={css.suggestionMarket}>{t(MARKET_TAB_KEY[entry.market])}</span>
                         </button>
                       )
@@ -255,7 +258,7 @@ export function WatchlistManager({
                       <span className={css.cellCodeSymbol}>{row.symbol}</span>
                       {formBadge !== null && <span className={css.formBadge}>{t(formBadge)}</span>}
                     </span>
-                    <span className={css.cellName}>{row.name && row.name !== row.symbol ? row.name : row.symbol}</span>
+                    <span className={css.cellName}>{resolveDisplayName(row, undefined, row.symbol, numLocale)}</span>
                     <span className={css.cellMarket}>{t(MARKET_TAB_KEY[row.market])}</span>
                     <span className={css.cellGroups}>
                       {memberOf.length === 0

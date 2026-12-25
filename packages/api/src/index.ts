@@ -305,9 +305,11 @@ export interface ForecastSummary {
   readonly revenueGrowthAvg?: number
   readonly netProfitGrowthAvg?: number
   readonly targetPriceAvg?: number
+  readonly strongBuyRatingCount?: number
   readonly buyRatingCount?: number
   readonly holdRatingCount?: number
   readonly sellRatingCount?: number
+  readonly strongSellRatingCount?: number
   readonly totalOrgs?: number
   readonly items?: Array<{
     readonly year: string

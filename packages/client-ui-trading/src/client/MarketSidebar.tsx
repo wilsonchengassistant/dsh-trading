@@ -11,8 +11,8 @@ import {
   rowsFor, type Observable, type SelectionState, type WatchlistGroupOpResult, type WatchlistGroupsState,
   type WatchlistSortMode, type WatchlistSortPrefs, type WatchlistSortZone, type Watchlists,
 } from './store.ts'
-import { orderWatchlistRows } from './watchlist-order.ts'
-import { changePercent, directionColor, fmtPercent, fmtPrice } from './format.ts'
+import { orderWatchlistRows, type WatchlistSortField } from './watchlist-order.ts'
+import { changePercent, directionColor, fmtPercent, fmtPrice, uiLocaleOf } from './format.ts'
 import { TICKERS_CHUNK } from './holdings-store.ts'
 import { intradayCandidates, intradayRequest, selectIntradaySeries } from './intraday-series.ts'
 import { publishMarketProviders } from './market-providers.ts'
@@ -50,7 +50,7 @@ export interface MarketSidebarInjected {
   assignGroupMember(id: string, market: string, symbol: string, member: boolean, name?: string): Promise<boolean>
   setActiveGroup(id: string | null): void
   setPinned(key: string, pinned: boolean): Promise<boolean>
-  cycleSort(zone: WatchlistSortZone): WatchlistSortMode
+  cycleSort(zone: WatchlistSortZone, field?: WatchlistSortField): WatchlistSortMode
 }
 
 export type MarketSidebarProps = PropsLocale<'dshtrading.market'> & InjectFace<MarketSidebarInjected> & {
@@ -66,7 +66,15 @@ const PRICE_POLL_MS = 8000
 const SERIES_POLL_MS = 60 * 1000
 const DAILY_FALLBACK_LIMIT = 32
 const EMPTY_CLOSES: readonly number[] = []
-const SORT_LABEL_KEY: Record<WatchlistSortMode, MarketLocaleKey> = { default: 'sort.default', 'pct-desc': 'sort.pctDesc', 'pct-asc': 'sort.pctAsc' }
+const SORT_LABEL_KEY: Record<WatchlistSortMode, MarketLocaleKey> = {
+  default: 'sort.default',
+  'pct-desc': 'sort.pctDesc',
+  'pct-asc': 'sort.pctAsc',
+  'symbol-asc': 'sort.symbolAsc',
+  'symbol-desc': 'sort.symbolDesc',
+  'name-asc': 'sort.nameAsc',
+  'name-desc': 'sort.nameDesc',
+}
 const PLACEHOLDER_RE = /\(A股\)|\(港股\)/ // i18n-allow: 数据源占位名匹配谓词（"xx (A股)"），非 UI 文案
 
 export const rowKey = (market: string, symbol: string): string => `${market}:${symbol}`
@@ -94,6 +102,7 @@ export function MarketSidebar({
   updateAvailable, updateBadge, onOpenUpdater, onRestartToUpdate,
 }: MarketSidebarProps) {
   const effectiveBadge: UpdateBadgeState = updateBadge ?? (updateAvailable === true ? { status: 'available', available: true } : { status: 'idle', available: false })
+  const numLocale = uiLocaleOf(t)
   const selection = useSelection(v => v.instrument)
   const watchlists = useWatchlists(v => v)
   const groupState = useGroups(v => v)
@@ -145,8 +154,15 @@ export function MarketSidebar({
     [allRows, tab, activeGroupId, watchlists],
   )
   const { pinned: pinnedRows, rest: restRows } = useMemo(
-    () => orderWatchlistRows({ rows, pinned: groupState.pinned, sort: sortPrefs, pctOf: r => pctOfRow(r, prices, series), keyOf: r => rowKey(r.market, r.symbol) }),
-    [rows, groupState.pinned, sortPrefs, prices, series],
+    () => orderWatchlistRows({
+      rows,
+      pinned: groupState.pinned,
+      sort: sortPrefs,
+      pctOf: r => pctOfRow(r, prices, series),
+      nameOf: r => resolveDisplayName(r, prices[rowKey(r.market, r.symbol)], r.symbol, numLocale),
+      keyOf: r => rowKey(r.market, r.symbol),
+    }),
+    [rows, groupState.pinned, sortPrefs, prices, series, numLocale],
   )
 
   useEffect(() => {
@@ -326,12 +342,44 @@ export function MarketSidebar({
     setDraft('')
   }
 
-  const renderSortButton = (zone: WatchlistSortZone, mode: WatchlistSortMode) => (
-    <button type="button" className={css.sortBtn} data-sort-zone={zone} data-sort-mode={mode} aria-label={t(SORT_LABEL_KEY[mode])} title={t(SORT_LABEL_KEY[mode])} onClick={() => cycleSort(zone)}>
-      <span className={css.sortBtnLabel}>{t('header.priceChange')}</span>
-      {mode !== 'default' && <IconChevronDown size={10} />}
-    </button>
-  )
+  const renderSortButton = (zone: WatchlistSortZone, mode: WatchlistSortMode) => {
+    const pctActive = mode === 'pct-desc' || mode === 'pct-asc'
+    const labelKey = pctActive ? SORT_LABEL_KEY[mode] : 'sort.default'
+    return (
+      <button type="button" className={css.sortBtn} data-sort-zone={zone} data-sort-mode={mode} aria-label={t(labelKey)} title={t(labelKey)} onClick={() => cycleSort(zone, 'pct')}>
+        <span className={css.sortBtnLabel}>{t('header.priceChange')}</span>
+        {pctActive && <IconChevronDown size={10} />}
+      </button>
+    )
+  }
+
+  const renderFieldSortChip = (zone: WatchlistSortZone, field: 'symbol' | 'name', mode: WatchlistSortMode) => {
+    const ascMode: WatchlistSortMode = field === 'symbol' ? 'symbol-asc' : 'name-asc'
+    const descMode: WatchlistSortMode = field === 'symbol' ? 'symbol-desc' : 'name-desc'
+    const dir = mode === ascMode ? 'asc' : mode === descMode ? 'desc' : 'none'
+    const nextHintKey: MarketLocaleKey = dir === 'asc'
+      ? (field === 'symbol' ? 'sort.symbolDesc' : 'sort.nameDesc')
+      : (field === 'symbol' ? 'sort.symbolAsc' : 'sort.nameAsc')
+    const currentLabelKey: MarketLocaleKey = dir === 'asc'
+      ? (field === 'symbol' ? 'sort.symbolAsc' : 'sort.nameAsc')
+      : dir === 'desc'
+        ? (field === 'symbol' ? 'sort.symbolDesc' : 'sort.nameDesc')
+        : nextHintKey
+    return (
+      <button
+        type="button"
+        className={css.sortChip}
+        data-sort-field={field}
+        data-sort-dir={dir}
+        aria-label={t(currentLabelKey)}
+        title={t(currentLabelKey)}
+        onClick={() => cycleSort(zone, field)}
+      >
+        <span>{t(field === 'symbol' ? 'sort.symbolBtn' : 'sort.nameBtn')}</span>
+        {dir !== 'none' && <IconChevronDown size={9} />}
+      </button>
+    )
+  }
 
   const renderRow = (row: Instrument, isPinned: boolean) => {
     const key = rowKey(row.market, row.symbol)
@@ -350,7 +398,7 @@ export function MarketSidebar({
         title={t('row.select')} onClick={() => selectInstrument(row)}
       >
         <span className={css.idents}>
-          <span className={css.name}>{resolveDisplayName(row, ticker, row.symbol)}</span>
+          <span className={css.name}>{resolveDisplayName(row, ticker, row.symbol, numLocale)}</span>
           <span className={css.codeRow}>
             <span className={css.code}>{row.symbol}</span>
             {formBadge !== null && <span className={css.formBadge}>{t(formBadge)}</span>}
@@ -456,8 +504,8 @@ export function MarketSidebar({
           const rawDraft = draft.trim()
           if (rawDraft === '') return
           const raw = rawDraft.toUpperCase()
-          const match = suggestions.find(s => s.symbol.toUpperCase() === raw || s.name?.toUpperCase() === raw)
-            ?? suggestions.find(s => s.symbol.toUpperCase().startsWith(raw) || s.name?.toUpperCase().startsWith(raw))
+          const match = suggestions.find(s => s.symbol.toUpperCase() === raw || s.name?.toUpperCase() === raw || s.nameEn?.toUpperCase() === raw)
+            ?? suggestions.find(s => s.symbol.toUpperCase().startsWith(raw) || s.name?.toUpperCase().startsWith(raw) || s.nameEn?.toUpperCase().startsWith(raw))
             ?? suggestions[0]
           if (match) { submitAdd(match.market ?? addTarget, match.symbol, match.name, entryMeta(match.market ?? addTarget, match)); return }
           if (/[\u4e00-\u9fa5]/.test(rawDraft)) return
@@ -502,7 +550,7 @@ export function MarketSidebar({
                 >
                   <span className={css.suggestionSymbol}>{entry.symbol}</span>
                   {badge !== null && <span className={css.formBadge}>{t(badge)}</span>}
-                  <span className={css.suggestionName}>{entry.name}</span>
+                  <span className={css.suggestionName}>{resolveDisplayName(entry, undefined, entry.symbol, numLocale)}</span>
                   <span className={css.suggestionMarket}>{t(MARKET_TAB_KEY[entry.market])}</span>
                 </button>
               )
@@ -512,7 +560,13 @@ export function MarketSidebar({
       </form>
 
       <div className={css.listHeader}>
-        <span>{t('header.symbol')}</span>
+        <span className={css.listHeaderSymbolGroup}>
+          <span>{t('header.symbol')}</span>
+          <span className={css.sortChips}>
+            {renderFieldSortChip('rows', 'symbol', sortPrefs.rows)}
+            {renderFieldSortChip('rows', 'name', sortPrefs.rows)}
+          </span>
+        </span>
         <span className={css.listHeaderColCenter}>{t('header.trend')}</span>
         {renderSortButton('rows', sortPrefs.rows)}
       </div>

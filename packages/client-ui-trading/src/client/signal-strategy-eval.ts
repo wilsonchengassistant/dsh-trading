@@ -72,6 +72,22 @@ export function buildStrategyDisplayName(
   return key !== undefined ? t(key) : def.name
 }
 
+export function buildStrategySummary(
+  def: StrategyDefinition,
+  t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string,
+): string {
+  const map: Record<string, MarketLocaleKey> = {
+    'donchian-breakout': 'signal.strategy.summary.donchian-breakout',
+    'rsi-reversion': 'signal.strategy.summary.rsi-reversion',
+    'ema-crossover': 'signal.strategy.summary.ema-crossover',
+    'bollinger-reversion': 'signal.strategy.summary.bollinger-reversion',
+    'sma-baseline': 'signal.strategy.summary.sma-baseline',
+    'momentum-12m': 'signal.strategy.summary.momentum-12m',
+  }
+  const key = map[def.id]
+  return key !== undefined ? t(key) : def.summary
+}
+
 export function buildStrategyParamLabel(
   def: StrategyDefinition,
   paramKey: string,
@@ -90,11 +106,29 @@ export function buildStrategyParamLabel(
     || paramKey === 'exitThreshold'
     || paramKey === 'multiplier'
     || paramKey === 'lookbackBars'
+    || paramKey === 'maType'
   ) {
     const label = t(key)
     if (label !== key) return label
   }
   return def.params.find(p => p.key === paramKey)?.label ?? fallback
+}
+
+function translateStrategyReason(
+  fallback: string,
+  reasonKey: string | undefined,
+  reasonParams: Readonly<Record<string, string | number>> | undefined,
+  t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string,
+): string {
+  if (reasonKey === undefined) return fallback
+  const params: Record<string, unknown> = { ...(reasonParams ?? {}) }
+  if (params.cause === 'momentumNegative' || params.cause === 'belowBaseline') {
+    const causeKey = `signal.strategy.cause.${params.cause}` as MarketLocaleKey
+    const translated = t(causeKey)
+    if (translated !== causeKey) params.cause = translated
+  }
+  const out = t(reasonKey as MarketLocaleKey, params)
+  return out !== reasonKey ? out : fallback
 }
 
 function buildMarkersFromResult(
@@ -116,8 +150,9 @@ function buildMarkersFromResult(
   for (const tr of result.trades) {
     if (tr.exitIndex > lastClosedExitIdx) lastClosedExitIdx = tr.exitIndex
     const entrySig = entrySignalByFillBar.get(tr.entryIndex)
-    const entryReason = entrySig?.reason
-      ? `${strategyName} · ${entrySig.reason}`
+    const rawEntryReason = entrySig ? translateStrategyReason(entrySig.reason, entrySig.reasonKey, entrySig.reasonParams, t) : ''
+    const entryReason = rawEntryReason
+      ? `${strategyName} · ${rawEntryReason}`
       : `${strategyName} · ${t('signal.strategy.fillNote')}`
     markers.push({
       time: tr.entryTime,
@@ -125,11 +160,12 @@ function buildMarkersFromResult(
       price: tr.entryPrice,
       reason: entryReason,
     })
+    const localizedExit = translateStrategyReason(tr.exitReason, tr.exitReasonKey, tr.exitReasonParams, t)
     markers.push({
       time: tr.exitTime,
       action: 'exit',
       price: tr.exitPrice,
-      reason: `${strategyName} · ${tr.exitReason}`,
+      reason: `${strategyName} · ${localizedExit}`,
       trade: {
         entryPrice: tr.entryPrice,
         exitPrice: tr.exitPrice,
@@ -153,11 +189,12 @@ function buildMarkersFromResult(
       const note = sig.index + 1 < bars.length
         ? t('signal.strategy.openEntry')
         : t('signal.strategy.pendingEntry')
+      const openReason = translateStrategyReason(sig.reason, sig.reasonKey, sig.reasonParams, t)
       markers.push({
         time: fillBar.openTime,
         action: 'entry',
         price: fillPrice,
-        reason: `${strategyName} · ${note}${sig.reason ? ` (${sig.reason})` : ''}`,
+        reason: `${strategyName} · ${note}${openReason ? ` (${openReason})` : ''}`,
       })
       hasOpenEntry = true
       break

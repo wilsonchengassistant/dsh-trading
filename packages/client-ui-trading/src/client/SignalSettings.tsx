@@ -15,7 +15,7 @@ import {
 import type { SignalRulePatch } from './signal-rules-store.ts'
 import type { SignalMode, SignalStrategyConfig } from './signal-strategy-store.ts'
 import {
-  buildStrategyDisplayName, buildStrategyParamLabel, resolveStrategyParams, strategyWarmupBars,
+  buildStrategyDisplayName, buildStrategyParamLabel, buildStrategySummary, resolveStrategyParams, strategyWarmupBars,
   type StrategySignalEvaluation,
 } from './signal-strategy-eval.ts'
 import { cx } from './ui-kit.tsx'
@@ -365,7 +365,7 @@ export function SignalSettings({
               </label>
 
               {draftStrategy.summary && (
-                <div className={css.strategySummary}>{draftStrategy.summary}</div>
+                <div className={css.strategySummary}>{buildStrategySummary(draftStrategy, t)}</div>
               )}
 
               {draftStrategy.params.length > 0 && (

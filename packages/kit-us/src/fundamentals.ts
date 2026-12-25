@@ -1014,9 +1014,11 @@ function buildForecast(modules: YahooModules): ForecastSummary | undefined {
     ...(targetPriceAvg !== undefined ? { targetPriceAvg } : {}),
     ...(totalOrgs !== undefined ? { totalOrgs } : {}),
     ...(rec !== undefined ? {
+      strongBuyRatingCount: num(rec.strongBuy) ?? 0,
       buyRatingCount: (num(rec.strongBuy) ?? 0) + (num(rec.buy) ?? 0),
       holdRatingCount: num(rec.hold) ?? 0,
       sellRatingCount: (num(rec.sell) ?? 0) + (num(rec.strongSell) ?? 0),
+      strongSellRatingCount: num(rec.strongSell) ?? 0,
     } : {}),
   }
 }

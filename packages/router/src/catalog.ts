@@ -1,9 +1,60 @@
 import { instrumentFormOf, type InstrumentAssetClass, type InstrumentForm } from '@dshtrading/api'
 
 export type CatalogMarket = 'crypto' | 'us' | 'cn' | 'hk' | 'futures' | 'global'
-export interface CatalogEntry { symbol: string; name: string; pinyin?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass }
-export interface CatalogSeed { symbol: string; name?: string; pinyin?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass }
+export interface CatalogEntry { symbol: string; name: string; nameEn?: string; pinyin?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass }
+export interface CatalogSeed { symbol: string; name?: string; nameEn?: string; pinyin?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass }
 export interface Suggestion extends CatalogEntry { market: CatalogMarket }
+
+const CATALOG_EN_NAMES: Readonly<Record<string, string>> = {
+  // Crypto (curated Chinese names only; ASCII names reuse entry.name)
+  BTCUSDT: 'Bitcoin', ETHUSDT: 'Ethereum', DOGEUSDT: 'Dogecoin', ADAUSDT: 'Cardano', TRXUSDT: 'TRON',
+  AVAXUSDT: 'Avalanche', LINKUSDT: 'Chainlink', SHIBUSDT: 'Shiba Inu', DOTUSDT: 'Polkadot', LTCUSDT: 'Litecoin',
+  BCHUSDT: 'Bitcoin Cash', XLMUSDT: 'Stellar', WLDUSDT: 'Worldcoin', ETCUSDT: 'Ethereum Classic',
+  // Equity & commodity perps
+  'TSLAUSDT-SWAP': 'Tesla Perp', 'NVDAUSDT-SWAP': 'NVIDIA Perp', 'AAPLUSDT-SWAP': 'Apple Perp',
+  'MSFTUSDT-SWAP': 'Microsoft Perp', 'GOOGLUSDT-SWAP': 'Alphabet Perp', 'METAUSDT-SWAP': 'Meta Perp',
+  'AMZNUSDT-SWAP': 'Amazon Perp', 'COINUSDT-SWAP': 'Coinbase Perp', 'MSTRUSDT-SWAP': 'Strategy Perp',
+  'SPYUSDT-SWAP': 'S&P 500 ETF Perp', 'QQQUSDT-SWAP': 'Nasdaq-100 ETF Perp', 'US500USDT-SWAP': 'S&P 500 Perp',
+  'JP225USDT-SWAP': 'Nikkei 225 Perp', 'XAUUSDT-SWAP': 'Gold Perp', 'XAGUSDT-SWAP': 'Silver Perp',
+  'CLUSDT-SWAP': 'WTI Crude Perp', 'NGUSDT-SWAP': 'Natural Gas Perp',
+  // US curated roster
+  AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet', AMZN: 'Amazon', META: 'Meta Platforms',
+  NVDA: 'NVIDIA', TSLA: 'Tesla', AVGO: 'Broadcom', TSM: 'TSMC', LLY: 'Eli Lilly',
+  JPM: 'JPMorgan Chase', V: 'Visa', MA: 'Mastercard', UNH: 'UnitedHealth', JNJ: 'Johnson & Johnson',
+  WMT: 'Walmart', PG: 'Procter & Gamble', HD: 'Home Depot', ORCL: 'Oracle', CRM: 'Salesforce',
+  NFLX: 'Netflix', AMD: 'AMD', INTC: 'Intel', QCOM: 'Qualcomm', TXN: 'Texas Instruments',
+  ADBE: 'Adobe', PYPL: 'PayPal', DIS: 'Disney', KO: 'Coca-Cola', PEP: 'PepsiCo',
+  MCD: 'McDonald\'s', NKE: 'Nike', BA: 'Boeing', CAT: 'Caterpillar', XOM: 'ExxonMobil',
+  CVX: 'Chevron', BAC: 'Bank of America', C: 'Citigroup', GS: 'Goldman Sachs', MS: 'Morgan Stanley',
+  BLK: 'BlackRock', UBER: 'Uber', ABNB: 'Airbnb', COIN: 'Coinbase', MSTR: 'MicroStrategy',
+  PLTR: 'Palantir', SMCI: 'Super Micro Computer', BABA: 'Alibaba', GM: 'General Motors', F: 'Ford',
+  // HK curated roster
+  'HSI.HK': 'Hang Seng Index', 'HSTECH.HK': 'Hang Seng TECH Index', 'HSCEI.HK': 'Hang Seng China Enterprises',
+  '00700.HK': 'Tencent Holdings', '09988.HK': 'Alibaba Group', '03690.HK': 'Meituan',
+  '09618.HK': 'JD.com', '09999.HK': 'NetEase', '09888.HK': 'Baidu',
+  '01024.HK': 'Kuaishou', '09626.HK': 'Bilibili', '01810.HK': 'Xiaomi',
+  '02015.HK': 'Li Auto', '09868.HK': 'XPeng', '09866.HK': 'NIO',
+  '09863.HK': 'Leapmotor', '01211.HK': 'BYD Company', '02333.HK': 'Great Wall Motor',
+  '00175.HK': 'Geely Auto', '00981.HK': 'SMIC', '00939.HK': 'CCB',
+  '01398.HK': 'ICBC', '01299.HK': 'AIA Group', '02318.HK': 'Ping An',
+  '00388.HK': 'HKEX', '00005.HK': 'HSBC Holdings', '00941.HK': 'China Mobile',
+  '00857.HK': 'PetroChina', '00883.HK': 'CNOOC', '03888.HK': 'Kingsoft',
+  '02628.HK': 'China Life', '00322.HK': 'Tingyi', '02319.HK': 'Mengniu Dairy',
+  '01876.HK': 'Budweiser APAC', '00316.HK': 'OOIL', '00669.HK': 'Techtronic Industries',
+  '02800.HK': 'Tracker Fund of Hong Kong',
+  // CN indices & major stocks
+  '000001.SH': 'SSE Composite', '399001.SZ': 'SZSE Component', '399006.SZ': 'ChiNext Index',
+  '000688.SH': 'STAR 50', '000300.SH': 'CSI 300', '000016.SH': 'SSE 50',
+  '000905.SH': 'CSI 500', '000852.SH': 'CSI 1000', '588000.SH': 'STAR 50 ETF',
+  '510300.SH': 'CSI 300 ETF', '600519.SH': 'Kweichow Moutai', '000001.SZ': 'Ping An Bank',
+  '600036.SH': 'China Merchants Bank', '000333.SZ': 'Midea Group', '000651.SZ': 'Gree Electric',
+  '601318.SH': 'Ping An Insurance', '600900.SH': 'China Yangtze Power', '601398.SH': 'ICBC',
+  '601988.SH': 'Bank of China', '601939.SH': 'CCB', '600030.SH': 'CITIC Securities',
+  '601899.SH': 'Zijin Mining', '000002.SZ': 'China Vanke', '002594.SZ': 'BYD',
+  '300750.SZ': 'CATL', '002475.SZ': 'Luxshare Precision', '603259.SH': 'WuXi AppTec',
+  '600276.SH': 'Hengrui Medicine', '000858.SZ': 'Wuliangye', '002415.SZ': 'Hikvision',
+  '688981.SH': 'SMIC',
+}
 
 function parseCatalog(raw: string, extra?: Pick<CatalogEntry, 'form' | 'assetClass'>): CatalogEntry[] {
   const out: CatalogEntry[] = []
@@ -11,14 +62,29 @@ function parseCatalog(raw: string, extra?: Pick<CatalogEntry, 'form' | 'assetCla
     const t = item.trim()
     if (!t) continue
     const [symbol = '', name = '', pinyin] = t.split('|')
+    const nameEn = CATALOG_EN_NAMES[symbol]
     out.push({
       symbol, name,
+      ...(nameEn !== undefined ? { nameEn } : {}),
       ...(pinyin ? { pinyin } : {}),
       ...(extra?.form !== undefined ? { form: extra.form } : {}),
       ...(extra?.assetClass !== undefined ? { assetClass: extra.assetClass } : {}),
     })
   }
   return out
+}
+
+export function lookupCatalogNameEn(market: string | undefined, symbol: string | undefined): string | undefined {
+  if (!symbol) return undefined
+  const upper = symbol.trim().toUpperCase()
+  const candidates = market === 'hk' && /^\d{1,5}$/.test(upper)
+    ? [`${upper.padStart(5, '0')}.HK`, upper]
+    : [upper]
+  for (const c of candidates) {
+    const mapped = CATALOG_EN_NAMES[c]
+    if (mapped !== undefined) return mapped
+  }
+  return undefined
 }
 
 const CRYPTO_SPOT = parseCatalog(`
@@ -118,11 +184,13 @@ const ALL_MARKETS: readonly CatalogMarket[] = ['crypto', 'us', 'cn', 'hk', 'futu
 const dynamicCatalogs = new Map<CatalogMarket, CatalogEntry[]>()
 
 function buildEntry(e: CatalogSeed, fallback?: CatalogEntry): CatalogEntry {
+  const nameEn = e.nameEn ?? fallback?.nameEn ?? lookupCatalogNameEn(undefined, e.symbol)
   const pinyin = e.pinyin ?? fallback?.pinyin
   const form = e.form ?? fallback?.form
   const assetClass = e.assetClass ?? fallback?.assetClass
   return {
     symbol: e.symbol, name: e.name ?? e.symbol,
+    ...(nameEn !== undefined ? { nameEn } : {}),
     ...(pinyin !== undefined ? { pinyin } : {}),
     ...(form !== undefined ? { form } : {}),
     ...(assetClass !== undefined ? { assetClass } : {}),
@@ -156,10 +224,11 @@ export const catalogFormOf = (entry: CatalogEntry): InstrumentForm => entry.form
 function scoreCatalogEntry(entry: CatalogEntry, q: string): number {
   const symbol = entry.symbol.toUpperCase()
   const name = entry.name ? entry.name.toUpperCase() : ''
+  const nameEn = entry.nameEn ? entry.nameEn.toUpperCase() : ''
   const pinyin = entry.pinyin ? entry.pinyin.toUpperCase().split(',') : []
-  if (symbol === q || name === q || pinyin.includes(q)) return 0
-  if (symbol.startsWith(q) || name.startsWith(q) || pinyin.some(p => p.startsWith(q))) return 1
-  if (name && name.includes(q)) return 2
+  if (symbol === q || name === q || nameEn === q || pinyin.includes(q)) return 0
+  if (symbol.startsWith(q) || name.startsWith(q) || nameEn.startsWith(q) || pinyin.some(p => p.startsWith(q))) return 1
+  if ((name && name.includes(q)) || (nameEn && nameEn.includes(q))) return 2
   if (symbol.includes(q) || pinyin.some(p => p.includes(q))) return 3
   return -1
 }

@@ -28,6 +28,7 @@ import { TvChart, toBar, type TvIndicatorGroup } from './TvChart.tsx'
 import type { Instrument, Kline, KlineCapability, MarketId, Ticker } from './types.ts'
 import { usePoll } from './usePoll.ts'
 import { INTERVAL_LOCALE_KEY, deriveFiveDaySlice, resolveDisplayName } from './chart-shared.ts'
+import { indicatorOutputLabel, indicatorTitle } from './indicator-locale.ts'
 import { cx, useOutsideDismiss } from './ui-kit.tsx'
 import type { IndicatorInstance, IndicatorOutput } from '@dshtrading/indicators'
 import css from './multi-quote-stage.module.css'
@@ -87,6 +88,7 @@ export function MultiQuoteCell({
   const market = instrument?.market
   const symbol = instrument?.symbol
   const numLocale = scaleLocaleOf(t)
+  const formatOutputLabel = useMemo(() => (k: string) => indicatorOutputLabel(k, t), [t])
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -263,12 +265,12 @@ export function MultiQuoteCell({
       if (!vwapValues.some(v => v !== undefined)) return []
       return [{ key: 'vwap', title: t('multiQuote.readout.avg'), outputs: [{ key: 'VWAP', kind: 'line', color: '#d97706', darkColor: '#fbbf24', lineWidth: 1.2, values: vwapValues }] }]
     }
-    return dispatchedGroups.filter(g => g.pane === 'main').map(g => ({ key: g.key, title: g.title, outputs: g.outputs }))
+    return dispatchedGroups.filter(g => g.pane === 'main').map(g => ({ key: g.key, title: indicatorTitle(g, t), outputs: g.outputs }))
   }, [isIntraday, mini, vwapValues, dispatchedGroups, t])
 
   const subIndicators = useMemo<TvIndicatorGroup[]>(
-    () => dispatchedGroups.filter(g => g.pane === 'sub').map(g => ({ key: g.key, title: g.title, outputs: g.outputs })),
-    [dispatchedGroups],
+    () => dispatchedGroups.filter(g => g.pane === 'sub').map(g => ({ key: g.key, title: indicatorTitle(g, t), outputs: g.outputs })),
+    [dispatchedGroups, t],
   )
 
   const bars = useMemo(() => seriesKlines?.map(toBar) ?? [], [seriesKlines])
@@ -292,7 +294,7 @@ export function MultiQuoteCell({
   const headerChange = headerPrice !== undefined && prevClose !== undefined ? headerPrice - prevClose : undefined
   const headerPct = ticker?.changePercent ?? changePercent(headerPrice, prevClose)
   const priceColor = directionColor(headerPct ?? 0, colorMode)
-  const displayName = instrument === null ? '' : resolveDisplayName(instrument, ticker, symbol)
+  const displayName = instrument === null ? '' : resolveDisplayName(instrument, ticker, symbol, numLocale)
   const intervalOpts = market !== undefined ? cellIntervalOptions(market, marketCaps) : { primary: [INTRADAY_VIEW_INTERVAL], more: [] }
   const activeMore = intervalOpts.more.includes(activeInterval) ? activeInterval : null
   const alignRightPicker = !maximized && colsCount > 1 && colIndex === colsCount - 1
@@ -460,6 +462,7 @@ export function MultiQuoteCell({
                 {...(fiveDayProps !== undefined ? { fiveDay: fiveDayProps } : {})}
                 colorMode={colorMode} mainOverlays={mainOverlays} subIndicators={subIndicators}
                 readoutIndex={readoutIndex} onHoverIndex={handleChartHover} liveText={t('indicator.live')}
+                outputLabel={formatOutputLabel}
               />
             ) : loading ? (
               <div className={css.cellCenterState}>{t('multiQuote.cell.loading')}</div>
@@ -476,9 +479,10 @@ export function MultiQuoteCell({
               <>
                 {mainIndicatorDefs.map(def => {
                   const active = cell.mainIndicators.includes(def.id)
+                  const title = indicatorTitle(def, t)
                   return (
                     <button key={def.id} type="button" className={css.cellIndBtn} aria-pressed={active} data-active={active ? 'true' : undefined} onClick={() => onToggleMainIndicator(def.id)}>
-                      {def.title}
+                      {title}
                     </button>
                   )
                 })}
@@ -487,9 +491,10 @@ export function MultiQuoteCell({
             )}
             {subIndicatorDefs.map(def => {
               const active = cell.subIndicator === def.id
+              const title = indicatorTitle(def, t)
               return (
-                <button key={def.id} type="button" className={css.cellIndBtn} aria-pressed={active} data-active={active ? 'true' : undefined} title={active ? t('multiQuote.indicator.off') : def.title} onClick={() => onSetSubIndicator(active ? null : def.id)}>
-                  {def.title}
+                <button key={def.id} type="button" className={css.cellIndBtn} aria-pressed={active} data-active={active ? 'true' : undefined} title={active ? t('multiQuote.indicator.off') : title} onClick={() => onSetSubIndicator(active ? null : def.id)}>
+                  {title}
                 </button>
               )
             })}

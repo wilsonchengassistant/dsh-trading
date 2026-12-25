@@ -70,6 +70,7 @@ export function RosterCardGrid<TItem extends { id: string }>(props: {
   onEdit: (item: TItem) => void
   onRestore: (id: string) => void
   onDelete: (item: TItem) => void
+  onDuplicate?: ((item: TItem) => void) | undefined
 }) {
   const { t, items, tombstoned, selectedId, disabled, mgmtAvailable, modifiedIds, isBuiltin } = props
   return (
@@ -105,6 +106,9 @@ export function RosterCardGrid<TItem extends { id: string }>(props: {
                   <button type="button" className={cx(prim.btn, prim.btnSm)} onClick={() => props.onRestore(item.id)}>{t('sv.mgmt.restore')}</button>
                 ) : null}
                 <button type="button" className={cx(prim.btn, prim.btnDanger, prim.btnSm)} onClick={() => props.onDelete(item)}>{t('sv.mgmt.delete')}</button>
+                {props.onDuplicate !== undefined ? (
+                  <button type="button" className={cx(prim.btn, prim.btnSm)} onClick={() => props.onDuplicate!(item)}>{t('sv.mgmt.duplicate')}</button>
+                ) : null}
               </div>
             ) : null}
           </div>

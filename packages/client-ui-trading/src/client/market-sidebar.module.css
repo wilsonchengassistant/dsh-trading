@@ -86,6 +86,19 @@
   font-size: 10.5px; color: var(--dsw-futu-text-muted); border-bottom: 1px solid var(--dsw-futu-border-subtle); flex: none;
 }
 .listHeader > span { padding: 4px 0; }
+.listHeaderSymbolGroup { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.sortChips { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.sortChip {
+  appearance: none; border: 1px solid var(--dsw-futu-border-default); background: transparent;
+  margin: 0; padding: 1px 4px; display: inline-flex; align-items: center; gap: 1px;
+  font-family: inherit; font-size: 9.5px; line-height: 1.25; color: var(--dsw-futu-text-muted);
+  border-radius: var(--dsw-futu-radius-xs); cursor: pointer; white-space: nowrap;
+}
+.sortChip:hover { color: var(--dsw-futu-text-secondary); border-color: var(--dsw-futu-border-active); }
+.sortChip[data-sort-dir='asc'], .sortChip[data-sort-dir='desc'] {
+  color: var(--dsw-futu-text-primary); background: var(--dsw-futu-accent-subtle); border-color: var(--dsw-futu-border-active);
+}
+.sortChip[data-sort-dir='asc'] svg { transform: rotate(180deg); }
 .listHeaderColCenter { text-align: center; }
 .sortBtn {
   grid-column: 3; appearance: none; border: none; background: transparent; margin: 0; padding: 0; align-self: stretch;

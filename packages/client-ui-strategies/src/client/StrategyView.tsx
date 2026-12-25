@@ -9,6 +9,7 @@ import {
   run,
   validateCustomStrategy,
   applyStrategyManagement,
+  BUILTIN_STRATEGY_IDS,
   isBuiltinStrategyId,
   builtinStrategyRecord,
   fmtPrice,
@@ -48,6 +49,27 @@ const SIGNAL_CONFIG_SYNC_EVENT = 'dshtrading:signal-config-sync'
 const STRATEGY_VIEW_SYNC_EVENT = 'dshtrading:strategy-view-sync'
 const QUOTE_STAGE_VIEW_ID = 'quote'
 const DEFAULT_STORED: StrategyStateStored = { strategyId: 'donchian-breakout', paramsMap: {}, horizon: 'short' }
+
+const STRATEGY_ID_MAX = 32
+const STRATEGY_TITLE_MAX = 32
+
+function makeDuplicateId(sourceId: string, usedIds: ReadonlySet<string>): string {
+  const cleaned = sourceId.toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^-+/, '').replace(/-copy(-\d+)?$/, '') || 'strategy'
+  for (let n = 1; n < 1000; n += 1) {
+    const suffix = n === 1 ? '-copy' : `-copy-${n}`
+    const base = cleaned.slice(0, Math.max(1, STRATEGY_ID_MAX - suffix.length)).replace(/[-_]+$/, '') || 's'
+    const candidate = `${base}${suffix}`
+    if (!usedIds.has(candidate)) return candidate
+  }
+  return `s-${Date.now().toString(36)}`.slice(0, STRATEGY_ID_MAX)
+}
+
+function makeDuplicateTitle(sourceTitle: string, isZh: boolean): string {
+  const suffix = isZh ? '（副本）' : ' (Copy)'
+  const base = sourceTitle.trim().replace(/(\s*\(Copy(\s+\d+)?\)|（副本(\s*\d+)?）)$/i, '').trim() || 'Strategy'
+  const maxBase = Math.max(1, STRATEGY_TITLE_MAX - suffix.length)
+  return `${base.slice(0, maxBase).trim()}${suffix}`
+}
 
 /** Daily kline bar cap: pulls ~3y on US (Yahoo ~753 bars) and full 800 bars on HK (Tencent max), giving 200/250-bar strategies ~2y+ of active evaluation. */
 export const BACKTEST_KLINE_LIMIT = 800
@@ -101,6 +123,7 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
   const bridgeRef = useRef(bridge)
   if (bridgeRef.current === null) bridgeRef.current = bridge
   const stableBridge = bridgeRef.current
+  const duplicatingRef = useRef(false)
 
   const { customDefs, records, tombstones } = useManagedRoster<StrategyDefinition, CustomStrategyRecord>({
     enabled: stableBridge !== undefined,
@@ -219,6 +242,52 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
     if (record !== null) setEditor({ initial: record })
   }
 
+  const handleDuplicateStrategy = async (strat: StrategyDefinition) => {
+    if (stableBridge.saveCustomStrategy === undefined || duplicatingRef.current) return
+    const isUnmodifiedBuiltin = !modifiedIds.has(strat.id) && isBuiltinStrategyId(strat.id)
+    const source = !isUnmodifiedBuiltin
+      ? records.find((r) => r.id === strat.id) ?? null
+      : builtinStrategyRecord(strat)
+    if (source === null) return
+    duplicatingRef.current = true
+    const usedIds = new Set<string>([
+      ...BUILTIN_STRATEGY_IDS,
+      ...records.map((r) => r.id),
+      ...tombstones,
+    ])
+    const isZh = /[\u4e00-\u9fff]/.test(t('sv.horizon.long'))
+    const newId = makeDuplicateId(source.id, usedIds)
+    const sourceTitle = isUnmodifiedBuiltin ? strategyName(strat, t) : source.title
+    const newTitle = makeDuplicateTitle(sourceTitle, isZh)
+    setErrorMsg(null)
+    try {
+      const res = await stableBridge.saveCustomStrategy({
+        id: newId,
+        title: newTitle,
+        horizon: source.horizon,
+        summary: source.summary,
+        paramsJson: source.paramsJson,
+        computeSource: source.computeSource,
+        overridesBuiltin: false,
+      })
+      if (res === null) return
+      if (!res.ok) {
+        setErrorMsg(`${t('sv.author.failed')}: ${res.reason}`)
+        return
+      }
+      const tuned = paramsMap[strat.id]
+      if (tuned !== undefined) {
+        setParamsMap((prev) => ({ ...prev, [newId]: { ...tuned } }))
+      }
+      setSelectedId(newId)
+      setReloadKey((k) => k + 1)
+    } catch (e) {
+      setErrorMsg(`${t('sv.error.failed')}: ${String((e as Error)?.message ?? e)}`)
+    } finally {
+      duplicatingRef.current = false
+    }
+  }
+
   const handleRunBacktest = async () => {
     if (currentStrategy === null) return
     setLoading(true)
@@ -242,6 +311,8 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
     }
   }
 
+  const chartLocale = /[\u4e00-\u9fff]/.test(t('sv.horizon.long')) ? 'zh-CN' : 'en-US'
+
   useEffect(() => {
     const container = chartContainerRef.current
     if (!container || !result || result.equity.length === 0) return
@@ -258,32 +329,48 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
     const topColor = tok(isPos ? '--dsw-futu-up-gradient' : '--dsw-futu-down-gradient', 'transparent')
 
     const chart = createChart(container, {
-      width: container.clientWidth,
-      height: container.clientHeight,
+      width: Math.max(container.clientWidth, 1),
+      height: Math.max(container.clientHeight, 240),
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor, fontSize: 11 },
+      localization: { locale: chartLocale },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       timeScale: { borderColor, timeVisible: false },
       rightPriceScale: { borderColor },
     })
     const areaSeries = chart.addSeries(AreaSeries, { topColor, bottomColor: 'transparent', lineColor, lineWidth: 2 })
     areaSeries.setData(result.equity.map((pt) => ({ time: Math.floor(pt.time / 1000) as unknown as string, value: pt.equity })) as never)
+    if (Number.isFinite(result.initialCapital) && result.initialCapital > 0) {
+      areaSeries.createPriceLine({
+        price: result.initialCapital,
+        color: borderColor,
+        lineWidth: 1,
+        lineStyle: 2,
+        axisLabelVisible: false,
+      })
+    }
     chart.timeScale().fitContent()
     chartApiRef.current = chart
     seriesApiRef.current = areaSeries
 
     const handleResize = () => {
       if (chartContainerRef.current && chartApiRef.current) {
-        chartApiRef.current.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight })
+        chartApiRef.current.applyOptions({
+          width: Math.max(chartContainerRef.current.clientWidth, 1),
+          height: Math.max(chartContainerRef.current.clientHeight, 240),
+        })
       }
     }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null
+    ro?.observe(container)
     window.addEventListener('resize', handleResize)
     return () => {
+      ro?.disconnect()
       window.removeEventListener('resize', handleResize)
       chart.remove()
       chartApiRef.current = null
       seriesApiRef.current = null
     }
-  }, [result, section])
+  }, [result, section, chartLocale])
 
   const horizonStrategies = useMemo(() => allStrategies.filter((s) => s.horizon === horizon), [allStrategies, horizon])
   const mgmtAvailable = stableBridge.deleteCustomStrategy !== undefined && stableBridge.saveCustomStrategy !== undefined && stableBridge.resetStrategy !== undefined
@@ -359,6 +446,7 @@ export function StrategyView({ t, bridge, useSelection }: StrategyViewProps) {
               onEdit={handleEditStrategy}
               onRestore={(id) => { void handleRestoreStrategy(id) }}
               onDelete={(s) => { void handleDeleteStrategy(s) }}
+              onDuplicate={(s) => { void handleDuplicateStrategy(s) }}
             />
           </>
         ) : null}

@@ -1,12 +1,18 @@
-/* ChatResizeHandle: drag handle on the left edge of the chat column. */
+/* ChatResizeHandle: drag handle on the left edge of the chat column & right-rail overlay panels. */
 .handle {
-  position: fixed; top: 0; bottom: 0; width: 8px; z-index: 42;
+  position: fixed; top: 0; bottom: 0; width: 8px; z-index: 50;
   right: calc(44px + var(--dshtrading-chat-w, 380px) - 4px);
   cursor: col-resize; background: transparent;
 }
 .handle:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: -2px; }
 body[data-dshtrading-tasks-open='on'] .handle,
-body[data-dshtrading-flash-open='on'] .handle { display: none !important; }
+body[data-dshtrading-holdings-open='on'] .handle,
+body[data-dshtrading-flash-open='on'] .handle,
+body[data-dshtrading-macro-open='on'] .handle,
+body[data-dshtrading-files-open='on'] .handle,
+body[data-dshtrading-prediction-open='on'] .handle {
+  right: calc(44px + var(--dshtrading-chat-user-w, 380px) - 4px);
+}
 .handle::after {
   content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
   background: transparent; transition: background-color 120ms ease;

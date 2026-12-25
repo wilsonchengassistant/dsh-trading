@@ -9,7 +9,8 @@ import { inferInputMarket, MARKET_TAB_KEY, normalizeSymbolInput } from './market
 import type { Watchlists } from './store.ts'
 import { searchAllMarkets, updateDynamicCatalog } from './symbol-catalog.ts'
 import type { Instrument, MarketId } from './types.ts'
-import { flattenWatchlists } from './chart-shared.ts'
+import { flattenWatchlists, resolveDisplayName } from './chart-shared.ts'
+import { scaleLocaleOf } from './format.ts'
 import { cx, useOutsideDismiss } from './ui-kit.tsx'
 import css from './multi-quote-stage.module.css'
 
@@ -54,6 +55,7 @@ export function MultiQuoteSymbolPicker({
     return () => { cancelled = true; clearTimeout(timer) }
   }, [draft, markets])
 
+  const numLocale = scaleLocaleOf(t)
   const watchlistItems = useMemo(() => flattenWatchlists(watchlists, markets), [markets, watchlists])
   const trimmed = draft.trim()
   const suggestions = useMemo<Instrument[]>(() => {
@@ -75,7 +77,7 @@ export function MultiQuoteSymbolPicker({
     const seen = new Set(matched.map(it => `${it.market}:${it.symbol}`))
     for (const w of watchlistItems) {
       const key = `${w.market}:${w.symbol}`
-      if (!seen.has(key) && (w.symbol.toUpperCase().includes(q) || w.name?.toUpperCase().includes(q))) {
+      if (!seen.has(key) && (w.symbol.toUpperCase().includes(q) || w.name?.toUpperCase().includes(q) || resolveDisplayName(w, undefined, w.symbol, 'en').toUpperCase().includes(q))) {
         seen.add(key)
         matched.unshift(w)
       }
@@ -135,7 +137,7 @@ export function MultiQuoteSymbolPicker({
             >
               <span className={css.pickerRowLeft}>
                 <span className={css.pickerRowSymbol}>{item.symbol}</span>
-                {item.name !== undefined && item.name !== item.symbol && <span className={css.pickerRowName}>{item.name}</span>}
+                {item.name !== undefined && item.name !== item.symbol && <span className={css.pickerRowName}>{resolveDisplayName(item, undefined, item.symbol, numLocale)}</span>}
               </span>
               <span className={css.pickerRowMeta}>
                 {badgeKey !== null && <span className={css.pickerTag}>{t(badgeKey)}</span>}

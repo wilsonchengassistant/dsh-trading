@@ -7,33 +7,42 @@
  * 例外：histogramBySign 的逐根柱色是符号色（红涨绿跌），与主题无关，优先级最高。
  */
 
+import { getColorPalette, type ColorMode } from './color-mode.ts'
+
 /** 消费侧的结构化着色入参（IndicatorOutput 的着色子集）。 */
 export type ThemedOutputColor = {
+  /** 输出键名（可选：用于将预置成交量的 上涨量/下跌量 映射到当前涨跌配色）。 */
+  key?: string
   /** 单色回退值（存量指标与自定义指标只有它）。 */
   color: string
   /** 主题双色；缺省 = 不随主题变化。 */
   themeColor?: { light: string; dark: string }
 }
 
-/** 符号柱色（与红涨绿跌口径同源，非主题色）。 */
-const SIGN_UP_COLOR = 'rgba(230, 69, 69, 0.75)'
-const SIGN_DOWN_COLOR = 'rgba(43, 164, 113, 0.75)'
+const VOLUME_UP_KEY = '上涨量' // i18n-allow: 指标输出键名匹配（源自 @dshtrading/indicators），非 UI 文案
+const VOLUME_DOWN_KEY = '下跌量' // i18n-allow: 指标输出键名匹配（源自 @dshtrading/indicators），非 UI 文案
 
-/** 按当前是否深色主题解析输出色：有 themeColor 取对应主题色，否则回落 color。 */
-export function resolveOutputColor(output: ThemedOutputColor, dark: boolean): string {
+/** 按当前主题与涨跌配色解析输出色：成交量方向柱跟随 colorMode，有 themeColor 取对应主题色，否则回落 color。 */
+export function resolveOutputColor(output: ThemedOutputColor, dark: boolean, colorMode: ColorMode = 'red-up'): string {
+  if (output.key === VOLUME_UP_KEY) return getColorPalette(colorMode).upAlpha(0.55)
+  if (output.key === VOLUME_DOWN_KEY) return getColorPalette(colorMode).downAlpha(0.55)
   if (output.themeColor === undefined) return output.color
   return dark ? output.themeColor.dark : output.themeColor.light
 }
 
 /**
- * 单根柱色：histogramBySign === true 时按符号着色（themeColor 不参与），
- * 否则按主题解析输出色。
+ * 单根柱色：histogramBySign === true 时按符号着色并跟随 colorMode（themeColor 不参与），
+ * 否则按主题与涨跌配色解析输出色。
  */
 export function resolveHistogramBarColor(
   output: ThemedOutputColor & { histogramBySign?: boolean },
   value: number,
   dark: boolean,
+  colorMode: ColorMode = 'red-up',
 ): string {
-  if (output.histogramBySign === true) return value >= 0 ? SIGN_UP_COLOR : SIGN_DOWN_COLOR
-  return resolveOutputColor(output, dark)
+  if (output.histogramBySign === true) {
+    const palette = getColorPalette(colorMode)
+    return value >= 0 ? palette.upAlpha(0.75) : palette.downAlpha(0.75)
+  }
+  return resolveOutputColor(output, dark, colorMode)
 }

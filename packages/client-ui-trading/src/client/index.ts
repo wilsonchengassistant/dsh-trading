@@ -136,7 +136,7 @@ export function apply(ctx: ClientContext): void {
       assignGroupMember: (id: string, m: string, sym: string, member: boolean, name?: string) => watchlistGroups.assignMember(id, m, sym, member, name),
       setActiveGroup: (id: string | null) => watchlistGroups.setActiveGroup(id),
       setPinned: (key: string, pinned: boolean) => watchlistGroups.setPinned(key, pinned),
-      cycleSort: (zone: 'rows' | 'pinned') => watchlistSort.cycle(zone),
+      cycleSort: (zone: 'rows' | 'pinned', field?: 'pct' | 'symbol' | 'name') => watchlistSort.cycle(zone, field),
     }),
   }, MarketDock))
 

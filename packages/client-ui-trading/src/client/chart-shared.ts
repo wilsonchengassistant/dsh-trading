@@ -10,7 +10,11 @@ import {
 import { INTRADAY_VIEW_INTERVAL } from './multi-quote-intraday.ts'
 import { rowsFor, type Watchlists } from './store.ts'
 import type { Instrument, Kline, MarketId, Ticker } from './types.ts'
+import type { CompactLocale } from './format.ts'
+import { lookupCatalogNameEn } from './symbol-catalog.ts'
 import { fiveDayVolumeTierBarAux } from './volume-tier-bar-aux.ts'
+
+const CJK_RE = /[\u4e00-\u9fff]/
 
 export const INTERVAL_LOCALE_KEY: Record<string, MarketLocaleKey> = {
   '1m': 'interval.1m',
@@ -29,14 +33,22 @@ export const INTERVAL_LOCALE_KEY: Record<string, MarketLocaleKey> = {
 }
 
 export function resolveDisplayName(
-  instrument: Instrument | null | undefined,
+  instrument: (Instrument & { nameEn?: string }) | null | undefined,
   ticker: Ticker | null | undefined,
   symbol: string | undefined,
+  locale?: CompactLocale | undefined,
 ): string {
   const rawName = instrument?.name
   const isPlaceholder = !rawName || rawName === symbol || /\(A股\)|\(港股\)/.test(rawName) // i18n-allow: 数据源占位名匹配谓词（"xx (A股)"），非 UI 文案
   const tickerName = (ticker as { name?: string } | null | undefined)?.name
-  return !isPlaceholder ? rawName : (tickerName || rawName || symbol || '')
+  const baseName = !isPlaceholder ? rawName : (tickerName || rawName || symbol || '')
+  if (locale === 'en' && CJK_RE.test(baseName)) {
+    if (instrument?.nameEn && !CJK_RE.test(instrument.nameEn)) return instrument.nameEn
+    const catalogEn = lookupCatalogNameEn(instrument?.market, instrument?.symbol ?? symbol)
+    if (catalogEn !== undefined) return catalogEn
+    if (tickerName && !CJK_RE.test(tickerName)) return tickerName
+  }
+  return baseName
 }
 
 export function flattenWatchlists(watchlists: Watchlists, markets: readonly MarketId[]): Instrument[] {
@@ -109,6 +121,7 @@ export function getChartThemeVisualOptions(dark: boolean) {
       fontSize: AXIS_FONT_SIZE,
       fontFamily: AXIS_FONT_FAMILY,
       panes: { separatorColor: c.sep, separatorHoverColor: c.sepHov, enableResize: true },
+      attributionLogo: false,
     },
     grid: { vertLines: { color: c.gridV }, horzLines: { color: c.gridH } },
     leftPriceScale: { visible: true, borderColor: c.border, scaleMargins, entireTextOnly: true },

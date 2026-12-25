@@ -39,13 +39,22 @@ export function fmtChange(value: number | undefined): string {
 }
 
 /**
- * 词典哨兵键（dshtrading.market 'fundamentals.scale'）→ 数值单位 locale。
+ * 词典哨兵键（dshtrading.market 'fundamentals.scale'）→ 显式 UI 语言（未知桩函数返回 undefined）。
  */
-export function scaleLocaleOf(t: (key: 'fundamentals.scale', params?: Record<string, unknown>) => string): CompactLocale {
+export function uiLocaleOf(t: (key: 'fundamentals.scale', params?: Record<string, unknown>) => string): CompactLocale | undefined {
   const value = t('fundamentals.scale')
   if (value === '万') return 'zh' // i18n-allow: 哨兵值与 zh 词典字面量比对
   if (value === 'B') return 'en'
-  console.warn(`[dsh-trading] unexpected fundamentals.scale sentinel: ${JSON.stringify(value)}; falling back to en units`)
+  return undefined
+}
+
+/**
+ * 词典哨兵键（dshtrading.market 'fundamentals.scale'）→ 数值单位 locale。
+ */
+export function scaleLocaleOf(t: (key: 'fundamentals.scale', params?: Record<string, unknown>) => string): CompactLocale {
+  const explicit = uiLocaleOf(t)
+  if (explicit !== undefined) return explicit
+  console.warn(`[dsh-trading] unexpected fundamentals.scale sentinel: ${JSON.stringify(t('fundamentals.scale'))}; falling back to en units`)
   return 'en'
 }
 

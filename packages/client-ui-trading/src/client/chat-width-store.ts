@@ -10,7 +10,7 @@ const WIDTH_KEY = 'dshtrading.chat.width.v1'
 
 /** 会话列宽度夹紧范围与默认值（px）：下限保证 composer 可用，上限给中栏行情留有效宽度。 */
 export const CHAT_WIDTH_MIN = 320
-export const CHAT_WIDTH_MAX = 720
+export const CHAT_WIDTH_MAX = 1200
 export const CHAT_WIDTH_DEFAULT = 380
 
 /** 夹紧到合法宽度（取整）。 */

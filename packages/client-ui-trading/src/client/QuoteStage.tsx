@@ -78,6 +78,7 @@ import { MarkerTooltip } from './MarkerTooltip.tsx'
 import { createMarkerStateStore } from './marker-state.ts'
 import { isAnnouncementSource } from './news-source.ts'
 import { INTERVAL_LOCALE_KEY, deriveFiveDaySlice, resolveDisplayName } from './chart-shared.ts'
+import { indicatorOutputLabel, indicatorParamLabel, indicatorTitle, localizeIndicatorTooltip } from './indicator-locale.ts'
 import { cx, readBoolFlag, useEscapeKey, writeBoolFlag } from './ui-kit.tsx'
 import css from './quote-stage.module.css'
 
@@ -201,6 +202,7 @@ export function QuoteStage({
   const fiveDayCap = fiveDayCapability(activeMarket, capabilities[activeMarket])
   useEffect(() => { void ensureMarketProviders() }, [])
   const numLocale = scaleLocaleOf(t)
+  const formatOutputLabel = useCallback((k: string) => indicatorOutputLabel(k, t), [t])
 
   const instances = useChart(state => state.instances)
   const visibleInstances = useMemo(
@@ -662,7 +664,7 @@ export function QuoteStage({
         outputs: [{ key: 'VWAP', kind: 'line' as const, color: '#d97706', darkColor: '#fbbf24', lineWidth: 1.2, values: intradayVwap }],
       }]
     }
-    return indicatorGroups.filter(g => g.pane === 'main')
+    return indicatorGroups.filter(g => g.pane === 'main').map(g => ({ ...g, title: indicatorTitle(g, t) }))
   }, [isIntradayView, intradayVwap, indicatorGroups, t])
   const kdasLineColor = useCallback(
     (kd: number): string => mainOverlays.find(g => g.id === KDAS_ID)?.outputs.find(o => o.key === kdasOutputKey(kd))?.color ?? KDAS_LINE_FALLBACK,
@@ -706,7 +708,7 @@ export function QuoteStage({
         ? indicators.clampParams(def, effectiveInstanceParams(inst, market, symbol))
         : {}
       map.set(group.key, buildIndicatorHelpContent({
-        title: group.title,
+        title: indicatorTitle(def, t),
         description: def.description,
         fallbackUsage,
         paramSpecs: def.params,
@@ -725,7 +727,7 @@ export function QuoteStage({
         : undefined
       const help = groupHelpMap.get(g.key)
       return {
-        key: g.key, title: g.title, outputs: g.outputs,
+        key: g.key, title: indicatorTitle(g, t), outputs: g.outputs,
         ...(g.live !== undefined ? { live: g.live } : {}),
         ...(emptyNoticeKey !== undefined ? { emptyNotice: t(emptyNoticeKey) } : {}),
         ...(help !== undefined ? { help } : {}),
@@ -837,7 +839,7 @@ export function QuoteStage({
   const tradFiPerp = isTradFiPerp(rowForm({ symbol }), resolveAssetClass(market, {
     symbol, ...(instrument?.assetClass !== undefined ? { assetClass: instrument.assetClass } : {}),
   }))
-  const displayName = resolveDisplayName(instrument, ticker, symbol)
+  const displayName = resolveDisplayName(instrument, ticker, symbol, numLocale)
 
   const stageTabDefs: Array<{ id: StageTab; label: MarketLocaleKey; show: boolean }> = [
     { id: 'chart', label: 'quote.tab.chart', show: true },
@@ -1114,6 +1116,7 @@ export function QuoteStage({
                   onMarkerHover={setMarkerHover}
                   markerTexts={markerTexts}
                   liveText={t('indicator.live')}
+                  outputLabel={formatOutputLabel}
                   onBarContextMenu={openKdasMenu}
                 />
               )}
@@ -1150,7 +1153,7 @@ export function QuoteStage({
                   containerHeight={markerHover.containerHeight}
                   t={t}
                   signal={markerHover.signal}
-                  indicator={markerHover.indicator}
+                  indicator={markerHover.indicator !== undefined ? localizeIndicatorTooltip(markerHover.indicator, numLocale) : undefined}
                   knowledge={markerHover.knowledge}
                 />
               )}
@@ -1202,6 +1205,7 @@ export function QuoteStage({
         <div className={css.quickIndicatorBar} role="toolbar" aria-label="Quick indicators">
           {allDefinitions.map(def => {
             const active = applicableInstances.some(inst => inst.id === def.id)
+            const title = indicatorTitle(def, t)
             return (
               <button
                 key={def.id}
@@ -1209,9 +1213,9 @@ export function QuoteStage({
                 className={css.quickIndicatorTag}
                 data-active={active ? 'true' : undefined}
                 onClick={() => toggleIndicatorVisible(def.id)}
-                title={`${def.title} (${def.pane === 'main' ? t('indicator.group.main') : t('indicator.group.sub')})`}
+                title={`${title} (${def.pane === 'main' ? t('indicator.group.main') : t('indicator.group.sub')})`}
               >
-                {def.title}
+                {title}
               </button>
             )
           })}
@@ -1353,7 +1357,7 @@ function PickerGroup(props: PickerSharedProps & {
           <div key={def.id} className={css.pickerRow}>
             <label className={css.pickerLabel}>
               <input type="checkbox" checked={visible !== null} onChange={() => onToggle(def.id)} />
-              <span>{def.title}</span>
+              <span>{indicatorTitle(def, t)}</span>
             </label>
             {visible !== null && (
               <button type="button" className={css.pickerParams} data-open={editing ? 'true' : undefined} onClick={() => onEdit(def.id)}>
@@ -1501,7 +1505,7 @@ export function IndicatorParamEditor(props: {
         const selectOptions = optionsFor(spec.optionsSource, current)
         return (
           <label key={spec.key} className={css.paramRow}>
-            <span>{spec.label}</span>
+            <span>{indicatorParamLabel(definition.id, spec, t)}</span>
             {selectOptions !== null ? (
               <select value={current} onChange={e => { const n = Number(e.target.value); setDraft(p => ({ ...p, [spec.key]: Number.isFinite(n) ? n : 0 })) }}>
                 {selectOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}

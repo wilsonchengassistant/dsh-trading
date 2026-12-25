@@ -112,6 +112,7 @@ export interface TvChartProps {
   onMarkerHover?: (info: MarkerHoverInfo | null) => void
   markerTexts?: { entry: string; exit: string } | undefined
   liveText?: string | undefined
+  outputLabel?: ((key: string) => string) | undefined
   onBarContextMenu?: (info: { index: number; x: number; y: number }) => boolean
   fiveDay?: { dayStarts: readonly number[] } | undefined
   onFiveDayWheel?: ((delta: -1 | 1) => void) | undefined
@@ -532,8 +533,8 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const chart = chartRef.current
     if (chart === null) return
     const timeAxis = bars.map(b => b.time)
-    syncIndicators(chart, mainRefs.current, mainOverlays, timeAxis, false, 0, dark)
-    syncIndicators(chart, subRefs.current, subIndicators, timeAxis, true, subIndicatorPaneIndex(0), dark)
+    syncIndicators(chart, mainRefs.current, mainOverlays, timeAxis, false, 0, dark, props.colorMode)
+    syncIndicators(chart, subRefs.current, subIndicators, timeAxis, true, subIndicatorPaneIndex(0), dark, props.colorMode)
     applyStretch(chart, isCompact)
   }, [mainOverlays, subIndicators, bars, props.colorMode, dark, isIntradayChart, isCompact, isMini])
 
@@ -840,8 +841,8 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
                 ? fmtCompact(value, props.volumeLocale ?? 'zh')
                 : value.toFixed(output.precision ?? 2)
               return (
-                <span key={output.key} style={{ color: resolveOutputColor(output, dark), fontWeight: 500 }}>
-                  {output.key}: {formatted}
+                <span key={output.key} style={{ color: resolveOutputColor(output, dark, props.colorMode), fontWeight: 500 }}>
+                  {props.outputLabel ? props.outputLabel(output.key) : output.key}: {formatted}
                 </span>
               )
             })}
@@ -979,6 +980,7 @@ export function syncIndicators(
   recreateAll: boolean,
   basePane: number,
   dark: boolean,
+  colorMode?: ColorMode,
 ): void {
   const nextKeys = new Set(groups.map(g => g.key))
   for (const [groupKey, seriesMap] of refs) {
@@ -1003,7 +1005,7 @@ export function syncIndicators(
     const outputKeys = new Set(drawable.map(o => o.key))
     const lines = drawable.map(output => {
       let series = seriesMap!.get(output.key)
-      if (series === undefined) { series = createSeries(chart, output, paneIndex, dark); seriesMap!.set(output.key, series) }
+      if (series === undefined) { series = createSeries(chart, output, paneIndex, dark, colorMode); seriesMap!.set(output.key, series) }
       return { output, series }
     })
     for (const [key, series] of seriesMap) {
@@ -1012,8 +1014,8 @@ export function syncIndicators(
       seriesMap.delete(key)
     }
     for (const { output, series } of lines) {
-      applySeriesColor(series, output, dark)
-      if (output.kind === 'histogram') (series as ISeriesApi<'Histogram'>).setData(toHistogramData(output, timeAxis, dark))
+      applySeriesColor(series, output, dark, colorMode)
+      if (output.kind === 'histogram') (series as ISeriesApi<'Histogram'>).setData(toHistogramData(output, timeAxis, dark, colorMode))
       else (series as ISeriesApi<'Line' | 'Area'>).setData(toLineData(output, timeAxis))
     }
   })
@@ -1029,8 +1031,8 @@ export function outputPriceFormat(output: IndicatorOutput): { type: 'price'; pre
   return { type: 'price' as const, precision: digits, minMove: 1 / 10 ** digits }
 }
 
-function applySeriesColor(series: ISeriesApi<SeriesType>, output: IndicatorOutput, dark: boolean): void {
-  const color = resolveOutputColor(output, dark)
+function applySeriesColor(series: ISeriesApi<SeriesType>, output: IndicatorOutput, dark: boolean, colorMode?: ColorMode): void {
+  const color = resolveOutputColor(output, dark, colorMode)
   if (output.kind === 'area') {
     const area = series as ISeriesApi<'Area'>
     if (area.options().lineColor !== color) area.applyOptions({ lineColor: color })
@@ -1050,10 +1052,10 @@ function outputLineStyle(output: IndicatorOutput): LineStyle {
   return output.lineStyle === 'dashed' ? LineStyle.Dashed : output.lineStyle === 'dotted' ? LineStyle.Dotted : LineStyle.Solid
 }
 
-function createSeries(chart: IChartApi, output: IndicatorOutput, paneIndex: number, dark: boolean): ISeriesApi<SeriesType> {
+function createSeries(chart: IChartApi, output: IndicatorOutput, paneIndex: number, dark: boolean, colorMode?: ColorMode): ISeriesApi<SeriesType> {
   const priceScaleId = paneIndex === 0 ? { priceScaleId: 'left' as const } : {}
   const priceFormat = outputPriceFormat(output)
-  const color = resolveOutputColor(output, dark)
+  const color = resolveOutputColor(output, dark, colorMode)
   if (output.kind === 'histogram') {
     return chart.addSeries(HistogramSeries, { ...priceScaleId, color, priceLineVisible: false, lastValueVisible: false, priceFormat }, paneIndex)
   }
@@ -1085,12 +1087,12 @@ function toLineData(output: IndicatorOutput, timeAxis: readonly UTCTimestamp[]):
   return data
 }
 
-export function toHistogramData(output: IndicatorOutput, timeAxis: readonly UTCTimestamp[], dark: boolean): Array<{ time: UTCTimestamp; value: number; color: string }> {
+export function toHistogramData(output: IndicatorOutput, timeAxis: readonly UTCTimestamp[], dark: boolean, colorMode?: ColorMode): Array<{ time: UTCTimestamp; value: number; color: string }> {
   const data: Array<{ time: UTCTimestamp; value: number; color: string }> = []
   for (let i = 0; i < output.values.length; i++) {
     const v = output.values[i]
     const time = timeAxis[i]
-    if (v !== undefined && Number.isFinite(v) && time !== undefined) data.push({ time, value: v, color: resolveHistogramBarColor(output, v, dark) })
+    if (v !== undefined && Number.isFinite(v) && time !== undefined) data.push({ time, value: v, color: resolveHistogramBarColor(output, v, dark, colorMode) })
   }
   return data
 }
