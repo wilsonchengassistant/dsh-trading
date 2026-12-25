@@ -17,14 +17,15 @@
 .toggle[aria-expanded='true'] .chevron, .more[aria-expanded='true'] .chevron { transform: rotate(90deg); }
 .scope { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; opacity: 0.5; }
 .count { flex: none; margin-left: auto; font-size: 11px; opacity: 0.55; font-variant-numeric: tabular-nums; }
-.wsMore, .rowMore {
+.wsMore, .rowMore, .rowAction {
   appearance: none; border: none; background: transparent; color: inherit; width: 20px; height: 20px; padding: 0;
   border-radius: var(--dsw-futu-radius-sm); cursor: pointer; display: flex; align-items: center; justify-content: center;
 }
 .wsMore { position: absolute; top: 5px; right: 6px; opacity: 0.4; }
-.rowMore { flex: none; opacity: 0; }
-.row:hover .rowMore, .row:focus-within .rowMore { opacity: 0.55; }
-.wsMore:hover, .wsMore:focus-visible, .rowMore:hover { opacity: 1; background: var(--dsw-futu-bg-surface-active); }
+.rowMore, .rowAction { flex: none; opacity: 0; }
+.row:hover .rowMore, .row:focus-within .rowMore, .row:hover .rowAction, .row:focus-within .rowAction { opacity: 0.55; }
+.rowAction[data-active='true'], .row:hover .rowAction[data-active='true'], .row:focus-within .rowAction[data-active='true'] { opacity: 0.9; color: var(--dsw-futu-accent); }
+.wsMore:hover, .wsMore:focus-visible, .rowMore:hover, .rowAction:hover { opacity: 1; background: var(--dsw-futu-bg-surface-active); }
 .list { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 6px; max-height: min(40vh, 300px); overflow-y: auto; }
 .empty { opacity: 0.55; font-size: 12px; text-align: center; padding: 8px 0; }
 .row { color: inherit; text-align: left; padding: 5px 8px; border-radius: var(--dsw-futu-radius-md); display: flex; align-items: center; gap: 7px; font-size: 12.5px; }

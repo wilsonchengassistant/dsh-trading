@@ -8,11 +8,12 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { readJson, writeJson } from './store.ts'
 import { currentSessionId } from './current-session.ts'
-import { IconArchive, IconFork, IconMore, IconRename, IconTrash } from './icons.tsx'
+import { IconArchive, IconFork, IconMore, IconPin, IconRename, IconTrash } from './icons.tsx'
 import { cx } from './ui-kit.tsx'
 import css from './home-history.module.css'
 
 const OPEN_KEY = 'dshtrading.home.history.open.v1'
+const PINNED_KEY = 'dshtrading.home.history.pinned.v1'
 const VISIBLE_ROWS = 3
 const MENU_WIDTH = 152
 const MENU_HEIGHT = 118
@@ -62,6 +63,10 @@ export function HomeHistory(props: HomeHistoryProps) {
   const sessions = props.useSessions!((v: SessionListState) => v)
   const workspaces = useWorkspaces(v => v) as { items: Array<{ workspaceId?: unknown; title?: unknown; sessionIds?: unknown }>; archivedSessionIds?: string[] }
   const [open, setOpen] = useState(() => readJson<boolean>(OPEN_KEY, true))
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    const raw = readJson<unknown>(PINNED_KEY, [])
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string' && id !== '') : []
+  })
   const [expanded, setExpanded] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [seatEpoch, setSeatEpoch] = useState(0)
@@ -105,6 +110,10 @@ export function HomeHistory(props: HomeHistoryProps) {
     renameSession(target, next).catch((e: unknown) => { console.warn('[dsh-trading] session rename rejected:', e) })
   }
 
+  const togglePin = (sessionId: string): void => {
+    setPinnedIds(prev => (prev.includes(sessionId) ? prev.filter(id => id !== sessionId) : [sessionId, ...prev]))
+  }
+
   const commitWsDelete = (state: WorkspaceMenuState): void => {
     setWsMenu({ ...state, pending: true, error: null })
     deleteWorkspace(state.workspaceId).then(() => setWsMenu(null)).catch((e: unknown) => {
@@ -117,6 +126,7 @@ export function HomeHistory(props: HomeHistoryProps) {
 
   useEffect(() => { if (currentId === undefined && sessions.phase === 'ready') startNewSession() }, [currentId, sessions.phase, startNewSession])
   useEffect(() => { if (readJson<boolean>(OPEN_KEY, true) !== open) writeJson(OPEN_KEY, open) }, [open])
+  useEffect(() => { writeJson(PINNED_KEY, pinnedIds) }, [pinnedIds])
   useEffect(() => {
     document.body.dataset.dshtradingHomeHistory = blank ? 'on' : 'off'
     return () => { delete document.body.dataset.dshtradingHomeHistory }
@@ -257,8 +267,18 @@ export function HomeHistory(props: HomeHistoryProps) {
   const historyRows = (workspaceRows.find(r => r.workspaceId === scopeWorkspace)?.sessionIds ?? [])
     .map(id => byIdLookup(sessions.byId, id))
     .filter((r): r is NonNullable<typeof r> => r !== undefined && !r.blank && r.origin !== 'subagent' && !archivedIds.has(r.id))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-  const visibleRows = expanded ? historyRows : historyRows.slice(0, VISIBLE_ROWS)
+  const pinOrder = new Map(pinnedIds.map((id, index) => [id, index] as const))
+  const sortedRows = [...historyRows].sort((a, b) => {
+    const pa = pinOrder.get(a.id)
+    const pb = pinOrder.get(b.id)
+    if (pa !== undefined && pb !== undefined) return pa - pb
+    if (pa !== undefined) return -1
+    if (pb !== undefined) return 1
+    return b.updatedAt - a.updatedAt
+  })
+  const collapsedRows = sortedRows.slice(0, VISIBLE_ROWS)
+  const visibleRows = expanded ? sortedRows : collapsedRows
+  const hiddenCount = sortedRows.length - collapsedRows.length
 
   return (
     <>
@@ -287,6 +307,7 @@ export function HomeHistory(props: HomeHistoryProps) {
             <div id="dshtrading-home-history" className={css.list}>
               {historyRows.length === 0 ? <div className={css.empty}>{t('browser.historyEmpty')}</div> : visibleRows.map(row => {
                 const renameState = renaming !== null && renaming.sessionId === row.id ? renaming : null
+                const pinned = pinOrder.has(row.id)
                 return (
                   <div
                     key={row.id} className={css.row} data-current={row.id === currentId ? 'true' : undefined}
@@ -313,6 +334,20 @@ export function HomeHistory(props: HomeHistoryProps) {
                           <span className={css.dot} data-running={row.running ? 'true' : undefined} />
                           <span className={css.title}>{row.displayTitle}</span>
                         </button>
+                        <button
+                          type="button" className={css.rowAction} data-active={pinned ? 'true' : undefined}
+                          aria-pressed={pinned} aria-label={t(pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                          title={t(pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                          onClick={() => togglePin(row.id)}
+                        >
+                          <IconPin size={13} pressed={pinned} />
+                        </button>
+                        <button
+                          type="button" className={css.rowAction} aria-label={t('browser.menu.archive')}
+                          title={t('browser.menu.archive')} onClick={() => archiveSession(row.id)}
+                        >
+                          <IconArchive size={13} />
+                        </button>
                         <button type="button" className={css.rowMore} aria-label={t('browser.menu.aria')} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); openMenuAt(row.id, row.displayTitle, r.right - MENU_WIDTH, r.bottom + 4) }}>
                           <IconMore size={13} />
                         </button>
@@ -323,10 +358,10 @@ export function HomeHistory(props: HomeHistoryProps) {
               })}
             </div>
           )}
-          {open && historyRows.length > VISIBLE_ROWS && (
+          {open && (expanded || hiddenCount > 0) && (
             <button type="button" className={css.more} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
               <ChevronSvg />
-              {expanded ? t('browser.showLess') : t('browser.showMore').replace('{n}', String(historyRows.length - VISIBLE_ROWS))}
+              {expanded ? t('browser.showLess') : t('browser.showMore').replace('{n}', String(hiddenCount))}
             </button>
           )}
           {menu !== null && (
