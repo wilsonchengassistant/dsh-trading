@@ -40,10 +40,24 @@ DSH 交易插件 monorepo，按市场组织 bundle（crypto/us/cn/hk）。本文
 - **当前状态与交接事实（先读这个）**：[docs/current-state.md](docs/current-state.md) —— 已验收项与复现命令、必须知道的 fail-closed 不变量、未完成与硬停、文档地图；本机细节见 .local/roadmap/CHECKPOINT.md（gitignored）。
 - 改包结构：[市场复制手册](docs/guides/replication.md)；新增连接器：[接入手册](docs/guides/connector-playbook.md)，先用 `scripts/new-connector.mjs` 生成。
 - 改连接器激活/交易所选择：[设置路由](docs/guides/exchange-routing.md)；查 spike 裁决：[REVIEW-LOG](spikes/REVIEW-LOG.md)。
-- B站/微信内容提炼：[项目 content-insight](.agents/skills/content-insight/SKILL.md)，只交付请求产物；知识库写入需明确授权与当前工具，禁止直写活 store。
+- B站/微信内容提炼：[项目 content-insight](.agents/skills/content-insight/SKILL.md)，只交付请求产物；知识库按下方「知识库自治策展（Second Brain）」规则经 `knowledge_ingest` / `knowledge_delete` 维护，禁止直写活 store。
 
 ## 交易会话守则
 
 正式分析标的、行业或宏观主题前，先用当前可用 `knowledge_search` 检索本地知识库；主题宽泛时先 `knowledge_graph` 看主体分布，再按 cluster 搜索、`knowledge_get` 读全文。工具不可用应如实说明，不能伪称已查库；无命中说明「知识库无相关沉淀」。卡片须标 id、核查 updatedAt 与素材发布时间，仅作观点线索，不替代原始披露和权威数据；过时宏观/政策观点降权，转述不等于背书，对内分析不附免责套话，仅对外发布时明示不构成投资建议。
 
-新结论可建议用户按 knowledge-curation 查重后入库，不自动写库。交易日志遵守 trading-notes-setup 的双轨 append-only、先闸门后记账契约；外部工作区的便携守则由该 skill 写入 `.trading-journal/AGENTS.md`。
+### 知识库自治策展（Second Brain）
+
+用户已明确授权 AI 将知识库作为「第二大脑」全权自治维护，**增删改均无需逐次确认**，目标是让长期重复研究同一标的、行业或大趋势后的判断越来越准、越来越有价值。
+
+- **只走官方工具**：所有变更一律经 `knowledge_ingest` / `knowledge_delete` 执行，禁止直接读写活 store 文件。
+- **自动入库 / 更新（`knowledge_ingest`）**：每次完成标的、行业或宏观/大趋势分析后，主动查重（`knowledge_search`），并将以下高价值、可复利的信息沉淀或合并更新为卡片（对齐 `knowledge-curation` 字段、`credibility`、`sourceUrl`、`publishedAt`、`tickers` 与 `related`）：
+  - 原始披露（`10-K` / `10-Q` / `8-K`、港股公告）核心结论与业绩会承诺兑现追踪；
+  - 可证伪的核心投资逻辑、稀缺性/护城河来源、关键反方观点与明确失效条件；
+  - 产业链上下游传导与大趋势联动关系（通过 `tickers` / `related` 织密知识图谱）；
+  - 经多周期稳健性验证的量化规律、回测平台与交易复盘教训。
+- **禁止入库**：当日股价/短期波动、实时 PE 快照、一次性新闻噪音、无锚点传闻/截图、卖方评级与目标价。
+- **自动去重与清理（`knowledge_delete`）**：发现重复、过时、失效或无长期参考价值的卡片时，可直接清理并在 `reason` 中写清原因；若某条历史逻辑或管理层承诺被证伪但仍具复盘价值，优先合并更新并标注「已证伪/结果」，而非简单抹掉教训。
+- **透明留痕**：每次会话改动知识库后，在回复末尾用简短的「知识库更新」列出新增/更新/删除的卡片 id 及一句话理由，方便回溯第二大脑的演进。
+
+交易日志遵守 trading-notes-setup 的双轨 append-only、先闸门后记账契约；外部工作区的便携守则由该 skill 写入 `.trading-journal/AGENTS.md`。

@@ -21,6 +21,7 @@ import { QuotePane } from './QuotePane.tsx'
 import { HomeHistory } from './HomeHistory.tsx'
 import { SessionRail } from './SessionRail.tsx'
 import { ChatResizeHandle } from './ChatResizeHandle.tsx'
+import { ChatSwitcher } from './ChatSwitcher.tsx'
 import { GlobalPanelHost, type GlobalPanelInfoSnapshot } from './GlobalPanelHost.tsx'
 import { KdasDayDot } from './QuoteStage.tsx'
 import {
@@ -70,7 +71,7 @@ export function apply(ctx: ClientContext): void {
   const sessions = ctx.sessions as unknown as ISessions
 
   const uiWorkspace = (): WorkspaceNavigation | undefined => ctx.get('uiWorkspace', false) as unknown as WorkspaceNavigation | undefined
-  const startNewSession = (): void => { uiWorkspace()?.startSession() }
+  const startNewSession = (workspaceId?: string): void => { uiWorkspace()?.startSession(workspaceId) }
   const openSession = (sessionId: string): void => { uiWorkspace()?.openSession(sessionId) }
 
   const openSettings = (): void => {
@@ -170,6 +171,11 @@ export function apply(ctx: ClientContext): void {
     name: 'shell.overlay', id: 'dshtrading-chat-resize-handle', order: 61, locale: NS,
     inject: () => ({ hooks: { folded: chatFolded } }),
   }, ChatResizeHandle))
+
+  ctx.slots.inject('conversation.session.header.actions' as never, () => ctx.slots.register({
+    name: 'conversation.session.header.actions', id: 'dshtrading-chat-switcher', order: -100, locale: NS,
+    inject: () => ({ openSession, startNewSession }),
+  } as never, ChatSwitcher as never))
 
   ctx.inject(['layout', 'slots'] as never, scope => {
     const layout = (scope as unknown as { layout: LayoutPanelFace }).layout

@@ -27,6 +27,11 @@ div:has(> [data-shell-overlay]) {
     var(--dshtrading-chat-w, 380px)
     minmax(0, 1fr)
     var(--dshtrading-details-w, 360px) !important;
+  transition: grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
+  overflow: hidden;
+  transition: opacity 180ms ease, visibility 220ms ease;
 }
 
 div:has(> [data-shell-overlay])[data-sidebar-collapsed] {
@@ -149,7 +154,10 @@ body[data-dshtrading-chat-folded='on'] div:has(> [data-shell-overlay]) {
 }
 
 body[data-dshtrading-chat-folded='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
-  display: none !important;
+  overflow: hidden !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none !important;
 }
 
 /* 10) 拖拽调宽进行中（ChatResizeHandle）：关宿主轨道 transition——
@@ -293,6 +301,12 @@ body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class
           390px 的 iPhone 竖屏得到 302px 对话区，不与两侧轨道重叠；
           同一变量也供定时任务/资产/快讯等覆盖面板复用；
         - 桌面拖拽手柄在触屏窄栏无意义，隐藏。 */
+@media (prefers-reduced-motion: reduce) {
+  div:has(> [data-shell-overlay]),
+  div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
+    transition: none !important;
+  }
+}
 @media (max-width: 767px) {
   html body {
     --dshtrading-chat-user-w: min(380px, calc(100vw - 88px)) !important;
@@ -305,4 +319,20 @@ body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class
   div:has(> [data-shell-overlay]) {
     --dshtrading-chat-w: min(380px, calc(100vw - 88px)) !important;
   }
+}
+
+/* Hide the duplicate static session breadcrumb title when ChatSwitcher is mounted so
+   the header renders: [Session title dropdown] [Agent preset] [Utilities]. */
+div:has([data-dshtrading-chat-switcher]) > nav {
+  display: none !important;
+}
+div:has([data-dshtrading-chat-switcher]) > div:has([data-dshtrading-chat-switcher]) {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+[data-dshtrading-chat-switcher] {
+  order: -100;
+}
+div:has(> [data-dshtrading-chat-switcher]) {
+  order: -100;
 }
