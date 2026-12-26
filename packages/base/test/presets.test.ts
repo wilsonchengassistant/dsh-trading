@@ -357,3 +357,18 @@ it('the dynamic-capabilities skill routes to the 0.1.7 replacement paths', async
   expect(skill).toContain('Plugin Manager')
 })
 
+it('researcher bootstrap whitelists the delegated agent-message brief source', async () => {
+  // 委派研究员的简报由父代理以 source.kind = 'agent-message' 中继进来；若它不在
+  // researcher bootstrap 的 messageSources 白名单里，首轮 pre-step 会把唯一一条任务
+  // 消息滤掉，子代理一轮不跑就结束、父代理收到空回复（2026-12-26 事故）。
+  const presets = composePresets(await contributions())
+  for (const id of ['instrument-researcher', 'dsh-trading-delegate-instrument-researcher']) {
+    const preset = presets.find(candidate => candidate.id === id)!
+    const bootstrap = preset.plugins.find(row => row.name === '@dshtrading/base/tool-bootstrap')
+    expect(bootstrap, id).toBeTruthy()
+    const sources = (bootstrap!.config as { messageSources: string[] }).messageSources
+    expect(sources, id).toContain('user')
+    expect(sources, id).toContain('goal')
+    expect(sources, id).toContain('agent-message')
+  }
+})

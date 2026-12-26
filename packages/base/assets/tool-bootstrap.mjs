@@ -9,7 +9,7 @@
  *   including plan-mode's `plan:policy`, return after promotion)
  * - runtime contexts: emptied (no sandbox/approval snapshot)
  * - pre-step messages: only whitelisted source kinds pass (direct user
- *   messages and goal auto-rounds by default)
+ *   messages, goal auto-rounds and relayed agent messages by default)
  *
  * Promotion opens the full tool catalog and restores runtime contexts and all
  * prompt sections. With `anchorGate` the promotion after the first tool call
@@ -99,9 +99,14 @@ const WORKSPACE_LINE_PREFIX = '\n\nYour working directory is '
  * Message-source kinds the model may see during phase 1. Goal auto-rounds
  * (source kind `goal`, issue #578) must be here: a filtered-out goal round
  * never produces a response or tool call, so no promotion branch ever fires
- * and the goal resume/pause loop deadlocks.
+ * and the goal resume/pause loop deadlocks. Delegated sub-agent briefs are
+ * relayed by the parent as source kind `agent-message`; when that kind is
+ * filtered out the child's only message disappears before its first step and
+ * the turn ends empty (no step, no reply — 2026-12-26 researcher delegation
+ * produced no output at all). Any message source kind carrying a direct task
+ * belongs in this list.
  */
-const DEFAULT_MESSAGE_SOURCES = ['user', 'goal']
+const DEFAULT_MESSAGE_SOURCES = ['user', 'goal', 'agent-message']
 
 function stringList(value, field, fallback) {
   if (value === undefined) return [...fallback]
@@ -172,7 +177,9 @@ export function hasAnchoredReasoning(content) {
  * configured whitelist alone decides; injected kinds and source-less seed
  * messages never pass unless explicitly named. (Before issue #578 this also
  * hardcoded `kind === 'user'`, so no whitelist entry could ever admit a
- * goal auto-round and `/goal` sessions deadlocked in phase 1.)
+ * goal auto-round and `/goal` sessions deadlocked in phase 1. The same trap
+ * applies to `agent-message`: a delegated brief is a user-role message but
+ * its source kind is `agent-message`, not `user`.)
  */
 function isAllowedMessage(message, allowedSources) {
   const kind = message.source?.kind

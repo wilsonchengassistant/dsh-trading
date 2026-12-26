@@ -215,7 +215,12 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
       'instrument-researcher': {
         shellTools: ['bash'],
         commonTools: ['holdings_list', 'routing_get'],
-        messageSources: ['user', 'goal'],
+        // agent-message: delegated sub-agent briefs arrive with source kind
+        // `agent-message` (not `user`). Without it the researcher delegate
+        // (which inherits this bootstrap row) filters out its only brief in
+        // phase 1 and the child turn completes with no step and no reply
+        // (2026-12-26 incident: 9 researcher sub-agents returned nothing).
+        messageSources: ['user', 'goal', 'agent-message'],
         anchorGate: true,
         maxBootstrapSteps: 4,
         promoteAfterFirstResponse: true,

@@ -33,7 +33,7 @@ const config = {
   shellTools: ['bash'],
   commonTools: ['holdings_list', 'routing_get'],
   compactionTools: ['holdings_list', 'routing_get', 'knowledge_search', 'instruments_search'],
-  messageSources: ['user', 'goal'],
+  messageSources: ['user', 'goal', 'agent-message'],
   anchorGate: true,
   maxBootstrapSteps: 4,
   promoteAfterFirstResponse: true,
@@ -326,5 +326,52 @@ describe('工具启动器组装期', () => {
     // Then getAll 注册表安装首轮最小集掩码，根未挂载时不崩溃
     expect(masks).toEqual([['bash', 'holdings_list', 'routing_get']])
     expect(assembled).toEqual(phase1Assembly)
+  })
+})
+
+describe('工具启动器首轮消息来源白名单', () => {
+  const messages = [
+    { role: 'user', source: { kind: 'user' }, content: [] },
+    { role: 'user', source: { kind: 'goal' }, content: [] },
+    { role: 'user', source: { kind: 'agent-message', form: 'relay' }, content: [] },
+    { role: 'user', source: { kind: 'agent-instructions' }, content: [] },
+    { role: 'user', content: [] },
+  ]
+  const allowedKinds = (decision: { messages: { source?: { kind?: string } }[] }) =>
+    decision.messages.map(message => message.source?.kind)
+
+  it('用户：委派子代理的 agent-message 简报在首轮被放行，注入类仍被过滤', async () => {
+    // Given 已挂载的 researcher 启动器（与委派 preset 使用同一份配置）
+    const { apply } = await loadPlugin()
+    const { ctx, hook } = mount()
+    apply(ctx, config)
+    const agent = agentWith(sessionWith(), registry(fullSurface).tools)
+
+    // When 首轮 pre-step 带着一条委派简报（source.kind = agent-message）到来
+    const decision = await hook('agent/pre-step')(
+      { agent },
+      async () => ({ kind: 'enter', messages }),
+    ) as { messages: { source?: { kind?: string } }[] }
+
+    // Then 简报不被过滤掉（否则子代理首轮看不到任务、整轮空转）；非白名单来源照旧剔除
+    expect(allowedKinds(decision)).toEqual(['user', 'goal', 'agent-message'])
+  })
+
+  it('用户：未配置 messageSources 时缺省白名单也包含 agent-message', async () => {
+    // Given 只传最小配置的启动器实例（走 DEFAULT_MESSAGE_SOURCES 分支）
+    const { apply } = await loadPlugin()
+    const { ctx, hook } = mount()
+    const { messageSources: _omitted, ...minimal } = config
+    apply(ctx, minimal)
+    const agent = agentWith(sessionWith(), registry(fullSurface).tools)
+
+    // When 首轮 pre-step 到来
+    const decision = await hook('agent/pre-step')(
+      { agent },
+      async () => ({ kind: 'enter', messages }),
+    ) as { messages: { source?: { kind?: string } }[] }
+
+    // Then agent-message 与 user / goal 一样属于缺省放行来源
+    expect(allowedKinds(decision)).toEqual(['user', 'goal', 'agent-message'])
   })
 })
