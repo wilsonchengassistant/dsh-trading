@@ -34,7 +34,7 @@ export class YahooMarketDataService extends Service implements MarketDataService
   }
   getTicker(symbol: string): Promise<Ticker> { return this.client.getTicker(symbol) }
   listInstruments(): Promise<InstrumentRef[]> { return this.client.listInstruments() }
-  getKlines(symbol: string, interval: Interval, limit?: number): Promise<Kline[]> { return this.client.getKlines(symbol, interval, limit) }
+  getKlines(symbol: string, interval: Interval, limit?: number, opts?: { includeExtended?: boolean }): Promise<Kline[]> { return this.client.getKlines(symbol, interval, limit, opts) }
   klineCapabilities(): readonly KlineCapability[] { return this.client.klineCapabilities() }
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: SubscribeTickerOptions): Disposable {
     return createPollingTickerSubscription(() => this.client.getTicker(symbol), cb, { intervalMs: options?.intervalMs, minIntervalMs: 250 })

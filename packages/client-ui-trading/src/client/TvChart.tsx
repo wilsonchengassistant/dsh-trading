@@ -21,6 +21,7 @@ import { isDarkTheme, useDarkTheme } from './theme-mode.ts'
 import { chartXToContainerX, containerXToChartX, visibleDayMarkXs } from './chart-coordinate.ts'
 import { fiveDayWheelStep, viewportResetStrategy } from './five-day-series.ts'
 import { computeIntradayColorTicks, computeSymmetricBounds, intradayVisibleLogicalRange } from './multi-quote-intraday.ts'
+import { marketLocalMinute } from './market-time.ts'
 import type { IndicatorOutput } from '@dshtrading/indicators'
 import type { Kline } from './types.ts'
 import { IndicatorHelpButton, type IndicatorHelpContent } from './IndicatorHelpButton.tsx'
@@ -122,8 +123,42 @@ export interface TvChartProps {
   whitespaceTimes?: readonly UTCTimestamp[] | undefined
   topReadout?: ReactNode | undefined
   sessionBreakTimes?: readonly UTCTimestamp[] | undefined
+  extendedSession?: boolean | undefined
   externalHoverIndex?: number | null | undefined
   volumeLocale?: CompactLocale | undefined
+}
+
+const US_TZ = 'America/New_York'
+const US_REGULAR_START_MIN = 570
+const US_REGULAR_END_MIN = 960
+
+interface ExtendedBand {
+  left: number
+  width: number
+}
+
+function sameBands(a: readonly ExtendedBand[], b: readonly ExtendedBand[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]!.left !== b[i]!.left || a[i]!.width !== b[i]!.width) return false
+  }
+  return true
+}
+
+function computeExtendedBandRanges(bars: readonly TvBar[]): Array<{ startIdx: number; endIdx: number }> {
+  const ranges: Array<{ startIdx: number; endIdx: number }> = []
+  let start = -1
+  for (let i = 0; i < bars.length; i++) {
+    const m = marketLocalMinute(US_TZ, Number(bars[i]!.time) * 1000)
+    const ext = m < US_REGULAR_START_MIN || m >= US_REGULAR_END_MIN
+    if (ext && start === -1) start = i
+    else if (!ext && start !== -1) {
+      ranges.push({ startIdx: start, endIdx: i - 1 })
+      start = -1
+    }
+  }
+  if (start !== -1) ranges.push({ startIdx: start, endIdx: bars.length - 1 })
+  return ranges
 }
 
 export function IndicatorPaneTitle(props: { title?: string | undefined; live?: true | undefined; liveText?: string | undefined }): React.JSX.Element {
@@ -205,6 +240,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const [paneTops, setPaneTops] = useState<number[]>([])
   const [paneAxes, setPaneAxes] = useState({ left: 0, right: 0, timeAxisHeight: 0 })
   const [breakXs, setBreakXs] = useState<number[]>([])
+  const [extendedBands, setExtendedBands] = useState<ExtendedBand[]>([])
   const [intradayAxes, setIntradayAxes] = useState<IntradayAxisState | null>(null)
   const [localCrosshairY, setLocalCrosshairY] = useState<number | null>(null)
   const isLocalHoverRef = useRef(false)
@@ -515,7 +551,11 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     badge.setData(closeData as Parameters<ISeriesApi<'Line'>['setData']>[0])
     if (Number.isFinite(minPrice) && Number.isFinite(maxPrice)) {
       const chart = chartRef.current
-      const minWidth = axisMinimumWidth(percentLabelCandidates({ minPrice, maxPrice, minClose, maxClose, ref: percentAxisRef(propsRef.current.percentRef) }))
+      const isNarrow = (containerRef.current?.clientWidth ?? 999) < 520
+      const minWidth = axisMinimumWidth(
+        percentLabelCandidates({ minPrice, maxPrice, minClose, maxClose, ref: percentAxisRef(propsRef.current.percentRef) }),
+        isNarrow ? 14 : undefined,
+      )
       if (!isMini && chart !== null && minWidth > 0 && minWidth !== rightAxisMinWidthRef.current) {
         rightAxisMinWidthRef.current = minWidth
         chart.applyOptions({ rightPriceScale: { minimumWidth: minWidth } })
@@ -586,6 +626,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       setPaneAxes(c => (c.left === leftWidth && c.right === rightWidth && c.timeAxisHeight === timeAxisHeight ? c : { left: leftWidth, right: rightWidth, timeAxisHeight }))
 
       const plotRight = Math.max(leftWidth, container.clientWidth - rightWidth)
+      const barsNow = propsRef.current.bars
       const nextBreaks: number[] = []
       for (const ts of propsRef.current.sessionBreakTimes ?? []) {
         const cx = chart.timeScale().timeToCoordinate(ts)
@@ -595,9 +636,36 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       }
       setBreakXs(c => (sameNums(c, nextBreaks) ? c : nextBreaks))
 
+      const nextExtBands: ExtendedBand[] = []
+      if (propsRef.current.extendedSession === true && barsNow.length > 0 && !isMini) {
+        const ranges = computeExtendedBandRanges(barsNow)
+        const tsApi = chart.timeScale()
+        const barSpacing = tsApi.options().barSpacing
+        const halfBar = Number.isFinite(barSpacing) && barSpacing > 0 ? barSpacing / 2 : 3
+        const visibleRange = tsApi.getVisibleLogicalRange()
+        for (const { startIdx, endIdx } of ranges) {
+          if (visibleRange !== null && (endIdx < visibleRange.from - 2 || startIdx > visibleRange.to + 2)) continue
+          const rawStart = tsApi.timeToCoordinate(barsNow[startIdx]!.time)
+          const rawEnd = tsApi.timeToCoordinate(barsNow[endIdx]!.time)
+          let x1: number
+          let x2: number
+          if (rawStart !== null) x1 = leftWidth + Number(rawStart) - halfBar
+          else if (visibleRange !== null && startIdx <= visibleRange.from) x1 = leftWidth
+          else continue
+          if (rawEnd !== null) x2 = leftWidth + Number(rawEnd) + halfBar
+          else if (visibleRange !== null && endIdx >= visibleRange.to) x2 = plotRight
+          else continue
+          const clampedLeft = Math.max(leftWidth, x1)
+          const clampedRight = Math.min(plotRight, x2)
+          if (clampedRight - clampedLeft > 0.5) {
+            nextExtBands.push({ left: Math.round(clampedLeft), width: Math.max(1, Math.round(clampedRight - clampedLeft)) })
+          }
+        }
+      }
+      setExtendedBands(c => (sameBands(c, nextExtBands) ? c : nextExtBands))
+
       const series = candleRef.current
       const refNow = percentAxisRef(propsRef.current.percentRef)
-      const barsNow = propsRef.current.bars
       const pane0Height = heights[0] ?? 0
       if (!isIntradayChart || isMini || refNow === null || series === null || barsNow.length === 0 || pane0Height <= 0) {
         setIntradayAxes(c => (c === null ? c : null))
@@ -631,7 +699,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       if (chartRef.current === chart) chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule)
       container.removeEventListener('pointerup', schedule)
     }
-  }, [mainOverlays, subIndicators, bars, props.colorMode, props.sessionBreakTimes, props.whitespaceTimes, isIntradayChart, isCompact, isMini, fixedPercentRef, dark])
+  }, [mainOverlays, subIndicators, bars, props.colorMode, props.sessionBreakTimes, props.whitespaceTimes, props.extendedSession, isIntradayChart, isCompact, isMini, fixedPercentRef, dark])
 
   useEffect(() => {
     const chart = chartRef.current
@@ -763,6 +831,22 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
           {props.topReadout}
         </div>
       )}
+      {extendedBands.map((band, i) => (
+        <div
+          key={`ext-${band.left}-${i}`}
+          data-dshtrading-extended-band=""
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: paneAxes.timeAxisHeight,
+            left: band.left,
+            width: band.width,
+            background: dark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(148, 163, 184, 0.07)',
+            zIndex: 1,
+            pointerEvents: 'none',
+          }}
+        />
+      ))}
       {breakXs.map((x, i) => (
         <div
           key={`brk-${x}-${i}`}

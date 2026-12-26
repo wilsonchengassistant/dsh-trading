@@ -146,10 +146,11 @@
   disabled: true
 - id: workspace-changes
   disabled: true
+# ui-deliverables & deliverable-file-references re-enabled so chat file links open the right-sidebar viewer
 - id: ui-deliverables
-  disabled: true
+  disabled: false
 - id: deliverable-file-references
-  disabled: true
+  disabled: false
 # 3) 交易预设未挂载的官方 UI 残留
 - id: ui-agent-team
   disabled: true

@@ -134,13 +134,16 @@ export class YahooRestClient {
     this.#userAgent = options.userAgent ?? 'Mozilla/5.0'
   }
 
-  async #requestChart(symbol: string, interval: Interval, rangeOverride?: string): Promise<YahooChartResult> {
+  async #requestChart(symbol: string, interval: Interval, rangeOverride?: string, includePrePost = false): Promise<YahooChartResult> {
     const sym = normalizeYahooSymbol(symbol)
     const yInterval = INTERVAL_TO_YAHOO.get(interval)
     if (yInterval === undefined) {
       throw new TradingServiceError('TRADING_UNSUPPORTED_INTERVAL', `Yahoo klines: unsupported interval ${String(interval)} — supported: ${INTERVAL_VOCABULARY.join('/')}`)
     }
     const query = new URLSearchParams({ interval: yInterval, range: rangeOverride ?? RANGE_BY_INTERVAL.get(interval) ?? '1y' })
+    if (includePrePost && interval !== '1d' && interval !== '1w' && interval !== '1M') {
+      query.set('includePrePost', 'true')
+    }
     const text = await fetchTextWithTimeout(`${this.#baseUrl}/v8/finance/chart/${encodeURIComponent(sym)}?${query}`, {
       provider: `Yahoo chart ${sym}`,
       fetchImpl: this.#fetchImpl,
@@ -167,9 +170,9 @@ export class YahooRestClient {
 
   klineCapabilities(): readonly KlineCapability[] { return yahooKlineCapabilities() }
 
-  async getKlines(symbol: string, interval: Interval, limit?: number): Promise<Kline[]> {
+  async getKlines(symbol: string, interval: Interval, limit?: number, opts?: { includeExtended?: boolean }): Promise<Kline[]> {
     const sym = normalizeYahooSymbol(symbol)
-    const bars = parseChartBars(await this.#requestChart(sym, interval), interval)
+    const bars = parseChartBars(await this.#requestChart(sym, interval, undefined, opts?.includeExtended === true), interval)
     if (bars.length === 0) throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Yahoo klines for ${sym}: no non-null bars in range`)
     return typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? bars.slice(-limit) : bars
   }

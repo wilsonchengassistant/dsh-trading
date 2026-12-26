@@ -394,6 +394,17 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
   const [selectedIndicatorId, setSelectedIndicatorId] = useState<string>('bps')
   const [showYoY, setShowYoY] = useState(true)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
+    try { return typeof localStorage !== 'undefined' && localStorage.getItem('dshtrading.fundamentals.navCollapsed') === '1' }
+    catch { return false }
+  })
+  const toggleNavCollapsed = (): void => {
+    setNavCollapsed(prev => {
+      const next = !prev
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('dshtrading.fundamentals.navCollapsed', next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
   const [segmentFilter, setSegmentFilter] = useState<'all' | 'product' | 'industry' | 'region'>('all')
 
   useEffect(() => {
@@ -505,6 +516,17 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
     <div className={cx(prim.panel, css.root)} data-dshtrading-fundamentals="">
       <div className={css.topBar}>
         <div className={css.symbolInfo}>
+          <button
+            type="button"
+            className={css.navToggleBtn}
+            aria-expanded={!navCollapsed}
+            aria-label={t(navCollapsed ? 'fund.nav.expand' : 'fund.nav.collapse')}
+            title={t(navCollapsed ? 'fund.nav.expand' : 'fund.nav.collapse')}
+            data-dshtrading-fund-nav-toggle=""
+            onClick={toggleNavCollapsed}
+          >
+            {navCollapsed ? '›' : '‹'}
+          </button>
           <span className={css.symbolCode}>{symbol}</span>
           <span className={css.symbolName}>{resolveDisplayName({ market, symbol, name: stock?.name ?? profile?.name, ...(profile?.nameEn ? { nameEn: profile.nameEn } : {}) }, undefined, symbol, numLocale)}</span>
           <span className={cx(ui.badge('accent'), css.marketBadge)}>{market}</span>
@@ -519,26 +541,28 @@ export function FundamentalsStage({ t, useSelection }: FundamentalsStageProps) {
         </div>
       </div>
 
-      <div className={css.mainContainer}>
-        <div className={css.navTree} role="tablist">
-          {NAV_GROUPS.map((grp, gi) => (
-            <div key={grp.title} className={gi > 0 ? css.navGroupSpaced : undefined}>
-              <div className={css.navGroupTitle}><span className={css.navGroupDot} /><span>{t(grp.title)}</span></div>
-              {grp.items.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={css.navItem}
-                  data-active={activeNav === item.id}
-                  onClick={() => switchNav(item.id)}
-                >
-                  {activeNav === item.id && <span className={css.navDotActive} />}
-                  <span>{t(item.label)}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
+      <div className={css.mainContainer} data-nav-collapsed={navCollapsed ? 'true' : 'false'}>
+        {!navCollapsed && (
+          <div className={css.navTree} role="tablist">
+            {NAV_GROUPS.map((grp, gi) => (
+              <div key={grp.title} className={gi > 0 ? css.navGroupSpaced : undefined}>
+                <div className={css.navGroupTitle}><span className={css.navGroupDot} /><span>{t(grp.title)}</span></div>
+                {grp.items.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={css.navItem}
+                    data-active={activeNav === item.id}
+                    onClick={() => switchNav(item.id)}
+                  >
+                    {activeNav === item.id && <span className={css.navDotActive} />}
+                    <span>{t(item.label)}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className={css.stageContent}>
           {FINANCIAL_NAVS.has(activeNav) && (

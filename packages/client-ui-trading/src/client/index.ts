@@ -14,7 +14,7 @@ import { indicators, unmarkCustomIndicator } from './indicator-registry.ts'
 import { customIndicatorLoader } from './indicator-load.ts'
 import { RESERVED_STAGE_VIEW_ID, stageViews } from './stage-views.ts'
 import { requestStageView } from './stage-navigation.ts'
-import { createTradingBridgeService, deleteCustomIndicator, subscribeTradingBridgeReady, subscribeTradingEvents } from './api.ts'
+import { createTradingBridgeService, deleteCustomIndicator, deleteWorkspaceFile, subscribeTradingBridgeReady, subscribeTradingEvents } from './api.ts'
 import { OrderCard, WatchlistChipCard } from './toolview.tsx'
 import { MarketDock } from './MarketDock.tsx'
 import { QuotePane } from './QuotePane.tsx'
@@ -254,6 +254,57 @@ export function apply(ctx: ClientContext): void {
       id: 'dshtrading-kdas', target: KDAS_MENU_TARGET, order: 0,
       resolve: (value: KdasMenuValue) => kdasMenuActions(value, t).map(a => ({ ...a, run: () => runKdasAction(value, a.id) })),
     }), 'dsh-trading-market: kdas menu actions')
+    const fileMenus = menus as unknown as {
+      register(contribution: {
+        readonly id: string
+        readonly target: string
+        readonly order: number
+        resolve(value: { sessionId: string; path: string }, signal: AbortSignal): Promise<readonly Record<string, unknown>[]>
+      }): () => void
+      notify?(message: string, success?: boolean): void
+    }
+    scope.effect(() => fileMenus.register({
+      id: 'dshtrading-file-delete',
+      target: 'file',
+      order: 900,
+      resolve: async (target: { sessionId: string; path: string }, signal: AbortSignal) => {
+        const remote = ctx.get('remote', false) as {
+          workspaceFiles?: {
+            stat(sessionId: string, path: string, signal?: AbortSignal): Promise<{ ok: boolean; value?: { absolutePath?: string; kind?: string } }>
+          }
+        } | undefined
+        const wsFiles = remote?.workspaceFiles
+        if (wsFiles === undefined) return []
+        let absolutePath: string | undefined
+        let isDir = false
+        try {
+          const stat = await wsFiles.stat(target.sessionId, target.path, signal)
+          if (stat.ok && stat.value !== undefined) {
+            absolutePath = stat.value.absolutePath
+            isDir = stat.value.kind === 'directory'
+          }
+        } catch {
+          signal.throwIfAborted()
+        }
+        signal.throwIfAborted()
+        if (isDir) return []
+        const name = target.path.slice(Math.max(target.path.lastIndexOf('/'), target.path.lastIndexOf('\\')) + 1)
+        return [{
+          id: 'delete',
+          label: t('file.delete'),
+          danger: true,
+          separatorBefore: true,
+          disabled: absolutePath === undefined,
+          failureLabel: t('file.deleteFailed'),
+          run: async () => {
+            if (absolutePath === undefined) throw new Error('File path unavailable')
+            if (typeof window !== 'undefined' && !window.confirm(t('file.deleteConfirm', { name }))) return
+            await deleteWorkspaceFile(absolutePath)
+            fileMenus.notify?.(t('file.deleteSuccess'), true)
+          },
+        }]
+      },
+    }), 'dsh-trading-market: file delete menu action')
     const iconSlot = ctx.slots as unknown as {
       inject(key: string, provider: () => () => void): void
       register(options: { readonly name: string; readonly key: string }, component: unknown): () => void

@@ -119,13 +119,15 @@ export async function fetchTickers(market: MarketId, symbols: string[], provider
   return wire.tickers ?? {}
 }
 
-export async function fetchKlines(market: MarketId, symbol: string, interval: string, limit: number): Promise<Kline[]> {
-  const wire = await bridge.get<{ klines?: Kline[] }>('/klines', { market, symbol, interval, limit })
+export async function fetchKlines(market: MarketId, symbol: string, interval: string, limit: number, extended?: boolean): Promise<Kline[]> {
+  const query = extended ? { market, symbol, interval, limit, extended: '1' } : { market, symbol, interval, limit }
+  const wire = await bridge.get<{ klines?: Kline[] }>('/klines', query)
   return Array.isArray(wire.klines) ? wire.klines : []
 }
 
-export async function fetchKlinesFrom(market: MarketId, symbol: string, interval: string, limit: number): Promise<{ klines: Kline[]; provider?: string }> {
-  const wire = await bridge.get<{ klines?: Kline[]; provider?: string }>('/klines', { market, symbol, interval, limit })
+export async function fetchKlinesFrom(market: MarketId, symbol: string, interval: string, limit: number, extended?: boolean): Promise<{ klines: Kline[]; provider?: string }> {
+  const query = extended ? { market, symbol, interval, limit, extended: '1' } : { market, symbol, interval, limit }
+  const wire = await bridge.get<{ klines?: Kline[]; provider?: string }>('/klines', query)
   const klines = Array.isArray(wire.klines) ? wire.klines : []
   return typeof wire.provider === 'string' && wire.provider !== '' ? { klines, provider: wire.provider } : { klines }
 }
@@ -250,6 +252,15 @@ const importFailure = (error: string): KnowledgeImportResult => ({
 })
 const num0 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const str = (v: unknown, fb = ''): string => (typeof v === 'string' ? v : fb)
+
+export async function deleteWorkspaceFile(absolutePath: string): Promise<{ ok: true; path: string }> {
+  const { ok, status, wire } = await sendRaw<Record<string, unknown>>('POST', '/files/delete', { body: { path: absolutePath } })
+  if (!ok || wire === undefined || wire.ok !== true) {
+    const detail = (['error', 'reason', 'message'] as const).map(f => str(wire?.[f])).find(s => s !== '') ?? `HTTP ${status}`
+    throw new Error(detail)
+  }
+  return { ok: true, path: str(wire.path) || absolutePath }
+}
 
 export async function importKnowledgeBundle(input: { mode: 'skip' | 'overwrite'; bundle: string }): Promise<KnowledgeImportResult> {
   try {

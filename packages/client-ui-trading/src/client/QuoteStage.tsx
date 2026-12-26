@@ -86,6 +86,7 @@ const INTERVAL_KEY_PREFIX = 'dshtrading.interval.'
 const KDAS_LINE_FALLBACK = '#8e95a3'
 const ORDERBOOK_OPEN_KEY = 'dshtrading.orderbook.open'
 const TRADE_DESK_OPEN_KEY = 'dshtrading.tradeDesk.open'
+const EXTENDED_HOURS_KEY = 'dshtrading.chart.extendedHours'
 const TICKER_POLL_MS = 5000
 const KLINE_RESYNC_MS = 30000
 const DERIVATIVES_POLL_MS = 30000
@@ -250,6 +251,9 @@ export function QuoteStage({
   const [derivativesHistory, setDerivativesHistory] = useState<DerivativesHistory | null>(null)
   const [derivativesHistoryLoaded, setDerivativesHistoryLoaded] = useState(false)
   const [orderbookOpen, setOrderbookOpen] = useState<boolean>(() => readBoolFlag(ORDERBOOK_OPEN_KEY))
+  const [extendedHours, setExtendedHours] = useState<boolean>(() => readBoolFlag(EXTENDED_HOURS_KEY))
+  const extendedHoursRef = useRef<boolean>(extendedHours)
+  extendedHoursRef.current = extendedHours
   const [orderbook, setOrderbook] = useState<Orderbook | null>(null)
   const [orderbookLoading, setOrderbookLoading] = useState(false)
   const [trades, setTrades] = useState<TradeTick[] | null>(null)
@@ -392,6 +396,7 @@ export function QuoteStage({
     if (chartInterval === FIVE_DAY_INTERVAL && fiveDayCap !== 'yes') return
     const request = `${market}:${symbol}:${chartInterval}`
     requestRef.current = request
+    const useExtended = market === 'us' && extendedHours
     try {
       if (chartInterval === INTRADAY_VIEW_INTERVAL) {
         // Single-session view, same contract as a Multi-Chart cell: try 1m first,
@@ -406,7 +411,8 @@ export function QuoteStage({
         for (const iv of order) {
           try {
             const req = intradayRequest(market, iv)
-            const raw = await fetchKlines(market, symbol, req.interval, req.limit)
+            const reqLimit = useExtended ? (iv === '1m' ? 1000 : 400) : req.limit
+            const raw = await fetchKlines(market, symbol, req.interval, reqLimit, useExtended)
             if (requestRef.current !== request) return
             fetched = selectIntradayKlines(market, raw)
             usedInterval = iv
@@ -427,12 +433,17 @@ export function QuoteStage({
         setKError(null)
         return
       }
-      const page = chartInterval === FIVE_DAY_INTERVAL ? await fetchKlinesFrom(market, symbol, '1m', FIVE_DAY_KLINE_LIMIT) : undefined
+      const page = chartInterval === FIVE_DAY_INTERVAL ? await fetchKlinesFrom(market, symbol, '1m', FIVE_DAY_KLINE_LIMIT, useExtended) : undefined
       const rows = page !== undefined
         ? toFiveDayBars(market, page.klines).map(b => b.kline)
-        : await fetchKlines(market, symbol, chartInterval, chartInterval === '1d' ? DAILY_LIMIT : klineLimit(market))
+        : await fetchKlines(market, symbol, chartInterval, chartInterval === '1d' ? DAILY_LIMIT : klineLimit(market), useExtended)
       if (requestRef.current !== request) return
-      setKlines(prev => restoreFormingBar(rows, prev ?? [], lastTickerRef.current, barSourceRef.current, { market, interval: chartInterval }))
+      const lastRow = rows[rows.length - 1]
+      const staleTickerForExtended = useExtended && lastRow !== undefined && lastTickerRef.current !== null
+        && lastTickerRef.current.ticker.timestamp > 0 && lastTickerRef.current.ticker.timestamp < lastRow.openTime
+      setKlines(prev => (staleTickerForExtended
+        ? rows
+        : restoreFormingBar(rows, prev ?? [], lastTickerRef.current, barSourceRef.current, { market, interval: chartInterval })))
       if (chartInterval === '1d') setDaily(rows)
       setKlinesInterval(chartInterval)
       setKlinesProvider(page?.provider)
@@ -441,7 +452,7 @@ export function QuoteStage({
       if (requestRef.current !== request) return
       setKError(String((error as { message?: string })?.message ?? error))
     }
-  }, residentPollMs(market, chartInterval === FIVE_DAY_INTERVAL ? FIVE_DAY_RESYNC_MS : KLINE_RESYNC_MS), [market, symbol, chartInterval, fiveDayCap])
+  }, residentPollMs(market, chartInterval === FIVE_DAY_INTERVAL ? FIVE_DAY_RESYNC_MS : KLINE_RESYNC_MS), [market, symbol, chartInterval, fiveDayCap, extendedHours])
 
   useEffect(() => {
     if (!market || !symbol || chartInterval === '1d') return
@@ -547,9 +558,12 @@ export function QuoteStage({
         if (!tickerBarMergeable(barSourceRef.current, tickerSource)) return
         setKlines(prev => {
           if (prev === null) return prev
+          const last = prev[prev.length - 1]
+          if (market === 'us' && extendedHoursRef.current && last !== undefined
+            && barIntervalRef.current !== '1d' && barIntervalRef.current !== '1w' && barIntervalRef.current !== '1M'
+            && result.ticker.timestamp > 0 && result.ticker.timestamp < last.openTime) return prev
           if (isIntradayView) {
             const tz = MARKET_TIMEZONE[market]
-            const last = prev[prev.length - 1]
             // Never push a new session's (or weekend's) ticker into the last
             // completed session's intraday line before the next resync.
             if (tz !== null && result.ticker.timestamp > 0 && last !== undefined
@@ -589,6 +603,19 @@ export function QuoteStage({
   const closeRangeMode = useCallback(() => { setRangeMode(false); setRangeSelection(null) }, [])
   useEscapeKey(rangeMode, closeRangeMode)
   useEscapeKey(signalPanelOpen, () => { setSignalPanelOpen(false) })
+  const [quickParamTarget, setQuickParamTarget] = useState<{ id: string; left: number; bottom: number } | null>(null)
+  const quickParamRef = useRef<HTMLDivElement | null>(null)
+  useEscapeKey(quickParamTarget !== null, () => { setQuickParamTarget(null) })
+  useEffect(() => {
+    if (quickParamTarget === null) return
+    const onPointerDown = (e: PointerEvent): void => {
+      if (quickParamRef.current?.contains(e.target as Node)) return
+      setQuickParamTarget(null)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => { document.removeEventListener('pointerdown', onPointerDown) }
+  }, [quickParamTarget])
+  useEffect(() => { setQuickParamTarget(null) }, [market, symbol, stageTab])
 
   const [fiveDayDays, setFiveDayDays] = useState<number>(FIVE_DAY_DEFAULT_DAYS)
   const stepFiveDayDays = useCallback((delta: -1 | 1): void => { setFiveDayDays(c => clampFiveDayDays(c + delta)) }, [])
@@ -606,8 +633,8 @@ export function QuoteStage({
     [isIntradayView, seriesKlines],
   )
   const intradayWhitespaceTimes = useMemo(
-    () => (isIntradayView ? buildIntradayWhitespace(activeMarket, seriesKlines ?? [], intradayStepMin) : []),
-    [isIntradayView, activeMarket, seriesKlines, intradayStepMin],
+    () => (isIntradayView && !(activeMarket === 'us' && extendedHours) ? buildIntradayWhitespace(activeMarket, seriesKlines ?? [], intradayStepMin) : []),
+    [isIntradayView, activeMarket, extendedHours, seriesKlines, intradayStepMin],
   )
   const intradayBreakTimes = useMemo(
     () => (isIntradayView ? intradaySessionBreaks(activeMarket, seriesKlines ?? [], intradayWhitespaceTimes) : []),
@@ -625,8 +652,35 @@ export function QuoteStage({
       if (Number.isFinite(bar.low)) low = Math.min(low, bar.low)
       if (Number.isFinite(bar.volume)) volume += bar.volume
     }
-    return { open: seriesKlines[0]?.open, high, low, volume }
+    return {
+      open: seriesKlines[0]?.open,
+      high,
+      low,
+      close: seriesKlines[seriesKlines.length - 1]?.close,
+      volume,
+    }
   }, [isIntradayView, seriesKlines])
+  const latestDailyBar = daily !== null && daily.length > 0 ? daily[daily.length - 1] : undefined
+  const intradaySessionSummary = useMemo(() => {
+    if (!isIntradayView || intradaySummary === null) return null
+    const tz = MARKET_TIMEZONE[activeMarket]
+    const lastKline = seriesKlines !== null && seriesKlines.length > 0 ? seriesKlines[seriesKlines.length - 1] : undefined
+    const sameDayAsDaily = latestDailyBar !== undefined && lastKline !== undefined
+      && (tz === null || marketLocalDay(tz, latestDailyBar.openTime) === marketLocalDay(tz, lastKline.openTime))
+    const useOfficialDaily = sameDayAsDaily && !(activeMarket === 'us' && extendedHours)
+    const todayLocal = tz !== null && lastKline !== undefined ? marketLocalDay(tz, Date.now()) : null
+    const sessionLocal = tz !== null && lastKline !== undefined ? marketLocalDay(tz, lastKline.openTime) : null
+    const status = getMarketSessionStatus(activeMarket, Date.now())
+    const sessionInProgress = (status.isOpen || status.statusKey === 'status.midday')
+      && (todayLocal === null || sessionLocal === null || todayLocal === sessionLocal)
+    return {
+      open: useOfficialDaily ? latestDailyBar.open : intradaySummary.open,
+      high: useOfficialDaily ? latestDailyBar.high : intradaySummary.high,
+      low: useOfficialDaily ? latestDailyBar.low : intradaySummary.low,
+      close: sessionInProgress ? undefined : (useOfficialDaily ? latestDailyBar.close : intradaySummary.close),
+      volume: useOfficialDaily ? latestDailyBar.volume : intradaySummary.volume,
+    }
+  }, [isIntradayView, intradaySummary, activeMarket, seriesKlines, latestDailyBar, extendedHours, ticker?.timestamp])
   const fiveDayWheel = chartInterval === FIVE_DAY_INTERVAL && fiveDayCap === 'yes' ? stepFiveDayDays : undefined
   const rangeStats = useMemo(
     () => (rangeSelection !== null && seriesKlines !== null ? computeRangeStats(seriesKlines, rangeSelection.start, rangeSelection.end) : null),
@@ -848,13 +902,14 @@ export function QuoteStage({
     { id: 'news', label: 'quote.tab.news', show: true },
     { id: 'announcements', label: 'quote.tab.announcements', show: true },
   ]
-  const idleSessionStats = isIntradayView && hoverIndex === null && intradaySummary !== null
-  const statCells: Array<[MarketLocaleKey, string]> = [
-    ['quote.prevClose', fmtPrice(readoutPrevClose)],
-    ['quote.open', fmtPrice(idleSessionStats ? intradaySummary.open : readoutCandle?.open)],
-    ['quote.high', fmtPrice(idleSessionStats ? intradaySummary.high : readoutCandle?.high)],
-    ['quote.low', fmtPrice(idleSessionStats ? intradaySummary.low : readoutCandle?.low)],
-    ['quote.volume', fmtCompact(idleSessionStats ? intradaySummary.volume : readoutCandle?.volume, numLocale)],
+  const idleSessionStats = isIntradayView && hoverIndex === null && intradaySessionSummary !== null
+  const statCells: Array<[MarketLocaleKey, MarketLocaleKey, string]> = [
+    ['quote.prevClose', 'quote.prevCloseShort', fmtPrice(readoutPrevClose)],
+    ['quote.open', 'quote.openShort', fmtPrice(idleSessionStats ? intradaySessionSummary.open : readoutCandle?.open)],
+    ['quote.high', 'quote.highShort', fmtPrice(idleSessionStats ? intradaySessionSummary.high : readoutCandle?.high)],
+    ['quote.low', 'quote.lowShort', fmtPrice(idleSessionStats ? intradaySessionSummary.low : readoutCandle?.low)],
+    ['quote.close', 'quote.closeShort', idleSessionStats && intradaySessionSummary.close === undefined ? '—' : fmtPrice(idleSessionStats ? intradaySessionSummary.close : readoutCandle?.close)],
+    ['quote.volume', 'quote.volumeShort', fmtCompact(idleSessionStats ? intradaySessionSummary.volume : readoutCandle?.volume, numLocale)],
   ]
   const toolbarToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
     { key: 'trade.toggle', active: tradeDeskOpen, onClick: () => setTradeDeskOpen(o => { writeBoolFlag(TRADE_DESK_OPEN_KEY, !o); return !o }) },
@@ -905,7 +960,15 @@ export function QuoteStage({
 
       {viewTab === 'chart' && (
         <div className={css.stats}>
-          {statCells.map(([key, val]) => <span key={key} className={css.stat}><label>{t(key)}</label>{val}</span>)}
+          {statCells.map(([key, shortKey, val]) => (
+            <span key={key} className={css.stat}>
+              <label>
+                <span className={css.statLabelFull}>{t(key)}</span>
+                <span className={css.statLabelShort}>{t(shortKey)}</span>
+              </label>
+              {val}
+            </span>
+          ))}
           {market === 'crypto' && derivatives !== null && (
             <DerivativesPane t={t} derivatives={derivatives} colorMode={colorMode} onOpenStage={() => setStageTab('derivatives')} />
           )}
@@ -930,6 +993,20 @@ export function QuoteStage({
             ))}
           </div>
           <div className={css.toolbarActions}>
+            {activeMarket === 'us' && (
+              <label className={css.extendedToggle} title={t('quote.extendedHoursTitle')} data-dshtrading-extended-toggle="">
+                <input
+                  type="checkbox"
+                  checked={extendedHours}
+                  onChange={e => {
+                    const next = e.target.checked
+                    setExtendedHours(next)
+                    writeBoolFlag(EXTENDED_HOURS_KEY, next)
+                  }}
+                />
+                <span>{t('quote.extendedHours')}</span>
+              </label>
+            )}
             {toolbarToggles.slice(0, 2).map(btn => (
               <button
                 key={btn.key}
@@ -1098,6 +1175,7 @@ export function QuoteStage({
                   bars={bars}
                   dataKey={`${market}:${symbol}:${chartInterval}`}
                   intraday={isIntradayView || INTRADAY_INTERVALS.has(chartInterval)}
+                  extendedSession={activeMarket === 'us' && extendedHours && (isIntradayView || INTRADAY_INTERVALS.has(chartInterval))}
                   chartType={isIntradayView ? 'intraday' : 'candles'}
                   {...(isIntradayView ? { whitespaceTimes: intradayWhitespaceTimes, sessionBreakTimes: intradayBreakTimes } : {})}
                   {...(fiveDayProps !== undefined ? { fiveDay: fiveDayProps } : {})}
@@ -1206,13 +1284,27 @@ export function QuoteStage({
           {allDefinitions.map(def => {
             const active = applicableInstances.some(inst => inst.id === def.id)
             const title = indicatorTitle(def, t)
+            const hasParams = def.params.length > 0
             return (
               <button
                 key={def.id}
                 type="button"
                 className={css.quickIndicatorTag}
                 data-active={active ? 'true' : undefined}
+                data-params-open={quickParamTarget?.id === def.id ? 'true' : undefined}
                 onClick={() => toggleIndicatorVisible(def.id)}
+                onContextMenu={e => {
+                  if (!hasParams) return
+                  e.preventDefault()
+                  if (!active) toggleIndicatorVisible(def.id)
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+                  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+                  const popoverWidth = 264
+                  const left = Math.max(8, Math.min(rect.left, vw - popoverWidth - 8))
+                  const bottom = Math.max(8, vh - rect.top + 6)
+                  setQuickParamTarget(prev => (prev?.id === def.id ? null : { id: def.id, left, bottom }))
+                }}
                 title={`${title} (${def.pane === 'main' ? t('indicator.group.main') : t('indicator.group.sub')})`}
               >
                 {title}
@@ -1221,6 +1313,54 @@ export function QuoteStage({
           })}
         </div>
       )}
+
+      {stageTab === 'chart' && quickParamTarget !== null && (() => {
+        const def = allDefinitions.find(d => d.id === quickParamTarget.id)
+        if (def === undefined || def.params.length === 0) return null
+        const inst = visibleInstances.find(c => c.id === def.id)
+        const sk = market !== undefined && symbol !== undefined ? symbolScopeKey(market, symbol) : undefined
+        const scopedParams = sk !== undefined ? inst?.symbolParams?.[sk] : undefined
+        const effectiveInitial = scopedParams ?? inst?.params ?? Object.fromEntries(def.params.map(p => [p.key, p.default]))
+        const kdasKeyDays = kdasInstance !== undefined && market !== undefined && symbol !== undefined
+          ? kdasSlots(effectiveInstanceParams(kdasInstance, market, symbol)).map(s => s.kd)
+          : []
+        return (
+          <div
+            ref={quickParamRef}
+            className={css.quickParamPopover}
+            role="dialog"
+            aria-label={`${indicatorTitle(def, t)} ${t('indicator.params')}`}
+            data-dshtrading-quick-param-popover={def.id}
+            style={{ left: quickParamTarget.left, bottom: quickParamTarget.bottom }}
+          >
+            <div className={css.quickParamHeader}>
+              <span className={css.quickParamTitle}>{indicatorTitle(def, t)}</span>
+              <button type="button" className={css.rangePanelClose} aria-label={t('indicator.cancel')} onClick={() => setQuickParamTarget(null)}>×</button>
+            </div>
+            <IndicatorParamEditor
+              key={`quick:${def.id}:${sk ?? 'global'}`}
+              definition={def}
+              initial={effectiveInitial}
+              symbolLabel={sk !== undefined ? symbol : undefined}
+              hasSymbolOverride={scopedParams !== undefined}
+              defaultSymbolScoped={def.id === KDAS_ID}
+              showActions={false}
+              keyDays={kdasKeyDays}
+              t={t}
+              onCancel={() => setQuickParamTarget(null)}
+              onApply={() => setQuickParamTarget(null)}
+              liveApply={(params, onlyCurrentSymbol) => {
+                if (onlyCurrentSymbol && sk !== undefined) setIndicatorParams(def.id, params, sk)
+                else {
+                  setIndicatorParams(def.id, params, undefined)
+                  if (sk !== undefined && inst?.symbolParams?.[sk] !== undefined) clearIndicatorSymbolParams?.(def.id, sk)
+                }
+              }}
+              onResetSymbol={sk !== undefined ? () => clearIndicatorSymbolParams?.(def.id, sk) : undefined}
+            />
+          </div>
+        )
+      })()}
 
       <StatusBar t={t} activeMarket={activeMarket} indexDefs={indexDefs} indexTickers={indexTickers} colorMode={colorMode} />
     </div>
@@ -1476,15 +1616,35 @@ export function IndicatorParamEditor(props: {
   defaultSymbolScoped?: boolean
   overrideHint?: string | undefined
   keyDays?: readonly number[]
+  showActions?: boolean | undefined
+  liveApply?: ((params: Record<string, number>, onlyCurrentSymbol: boolean) => void) | undefined
   t: Translate
   onCancel: () => void
   onApply: (params: Record<string, number>, onlyCurrentSymbol: boolean) => void
   onResetSymbol?: (() => void) | undefined
 }): React.JSX.Element {
-  const { definition, initial, symbolLabel, hasSymbolOverride = false, defaultSymbolScoped = false, t } = props
+  const { definition, initial, symbolLabel, hasSymbolOverride = false, defaultSymbolScoped = false, showActions = true, liveApply, t } = props
   const keyDays = props.keyDays ?? []
   const [draft, setDraft] = useState<Record<string, number>>(() => Object.fromEntries(definition.params.map(s => [s.key, initial[s.key] ?? s.default])))
+  const savedPeriodsRef = useRef<Record<string, number>>(
+    Object.fromEntries(definition.params.map(s => {
+      const val = initial[s.key] ?? s.default
+      return [s.key, val > 0 ? val : s.default]
+    })),
+  )
+  const hasLineToggle = definition.id === 'ma' || definition.id === 'ema'
   const [onlyCurrentSymbol, setOnlyCurrentSymbol] = useState<boolean>(() => symbolLabel !== undefined && (hasSymbolOverride || defaultSymbolScoped))
+  const isDraftValid = (candidate: Record<string, number>): boolean =>
+    definition.params.every(spec => {
+      const v = candidate[spec.key]
+      return typeof v === 'number' && Number.isFinite(v) && v >= spec.min && v <= spec.max
+    })
+  const commitDraft = (next: Record<string, number>, scoped = onlyCurrentSymbol): void => {
+    setDraft(next)
+    if (liveApply !== undefined && isDraftValid(next)) {
+      liveApply(next, symbolLabel !== undefined && scoped)
+    }
+  }
 
   const optionsFor = (source: string | undefined, current: number): Array<{ value: number; label: string }> | null => {
     if (source === 'on-off') return [{ value: 0, label: t('indicator.switchOff') }, { value: 1, label: t('indicator.switchOn') }]
@@ -1503,17 +1663,48 @@ export function IndicatorParamEditor(props: {
         const rawVal = draft[spec.key]
         const current = rawVal !== undefined && Number.isFinite(rawVal) ? rawVal : spec.default
         const selectOptions = optionsFor(spec.optionsSource, current)
+        const lineEnabled = current > 0
         return (
           <label key={spec.key} className={css.paramRow}>
-            <span>{indicatorParamLabel(definition.id, spec, t)}</span>
+            <span className={css.paramRowLabel}>
+              {hasLineToggle && (
+                <input
+                  type="checkbox"
+                  checked={lineEnabled}
+                  aria-label={indicatorParamLabel(definition.id, spec, t)}
+                  data-dshtrading-line-toggle={spec.key}
+                  onChange={e => {
+                    if (e.target.checked) {
+                      const restored = savedPeriodsRef.current[spec.key]
+                      commitDraft({ ...draft, [spec.key]: restored !== undefined && restored > 0 ? restored : spec.default })
+                    } else {
+                      if (current > 0) savedPeriodsRef.current[spec.key] = current
+                      commitDraft({ ...draft, [spec.key]: 0 })
+                    }
+                  }}
+                />
+              )}
+              <span>{indicatorParamLabel(definition.id, spec, t)}</span>
+            </span>
             {selectOptions !== null ? (
-              <select value={current} onChange={e => { const n = Number(e.target.value); setDraft(p => ({ ...p, [spec.key]: Number.isFinite(n) ? n : 0 })) }}>
+              <select value={current} onChange={e => { const n = Number(e.target.value); commitDraft({ ...draft, [spec.key]: Number.isFinite(n) ? n : 0 }) }}>
                 {selectOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             ) : (
               <input
-                type="number" min={spec.min} max={spec.max} value={current}
-                onChange={e => { const n = Number(e.target.value); setDraft(p => ({ ...p, [spec.key]: Number.isFinite(n) ? n : spec.default })) }}
+                type="number"
+                min={spec.min}
+                max={spec.max}
+                disabled={hasLineToggle && !lineEnabled}
+                value={hasLineToggle && !lineEnabled ? (savedPeriodsRef.current[spec.key] ?? spec.default) : current}
+                onChange={e => {
+                  const raw = e.target.value
+                  const n = Number(raw)
+                  if (raw === '' && liveApply !== undefined) return
+                  const next = Number.isFinite(n) ? n : spec.default
+                  if (hasLineToggle && next > 0) savedPeriodsRef.current[spec.key] = next
+                  commitDraft({ ...draft, [spec.key]: next })
+                }}
               />
             )}
           </label>
@@ -1522,7 +1713,15 @@ export function IndicatorParamEditor(props: {
       {symbolLabel !== undefined && (
         <div className={css.paramScopeRow}>
           <label className={css.paramScopeLabel}>
-            <input type="checkbox" checked={onlyCurrentSymbol} onChange={e => setOnlyCurrentSymbol(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={onlyCurrentSymbol}
+              onChange={e => {
+                const nextScoped = e.target.checked
+                setOnlyCurrentSymbol(nextScoped)
+                if (liveApply !== undefined && isDraftValid(draft)) liveApply(draft, nextScoped)
+              }}
+            />
             <span>{t('indicator.symbolScopeToggle', { symbol: symbolLabel })}</span>
           </label>
           {hasSymbolOverride && props.onResetSymbol !== undefined && (
@@ -1530,10 +1729,12 @@ export function IndicatorParamEditor(props: {
           )}
         </div>
       )}
-      <div className={css.paramActions}>
-        <button type="button" className={css.paramButton} onClick={props.onCancel}>{t('indicator.cancel')}</button>
-        <button type="button" className={`${css.paramButton} ${css.paramApply}`} onClick={() => props.onApply(draft, symbolLabel !== undefined && onlyCurrentSymbol)}>{t('indicator.apply')}</button>
-      </div>
+      {showActions && (
+        <div className={css.paramActions}>
+          <button type="button" className={css.paramButton} onClick={props.onCancel}>{t('indicator.cancel')}</button>
+          <button type="button" className={`${css.paramButton} ${css.paramApply}`} onClick={() => props.onApply(draft, symbolLabel !== undefined && onlyCurrentSymbol)}>{t('indicator.apply')}</button>
+        </div>
+      )}
     </div>
   )
 }

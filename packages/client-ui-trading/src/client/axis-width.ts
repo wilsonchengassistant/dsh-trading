@@ -80,12 +80,12 @@ export function percentLabelCandidates(extremes: PercentAxisExtremes): string[] 
 }
 
 /** 标签集合里最宽一条的浏览器文本宽度 + 轴内边距；无 DOM（node 单测）时回 0。 */
-export function axisMinimumWidth(labels: readonly string[]): number {
+export function axisMinimumWidth(labels: readonly string[], labelMargin = AXIS_LABEL_MARGIN): number {
   if (typeof document === 'undefined') return 0
   const context = document.createElement('canvas').getContext('2d')
   if (context === null) return 0
   context.font = `${AXIS_FONT_SIZE}px ${AXIS_FONT_FAMILY}`
   let widest = 0
   for (const label of labels) widest = Math.max(widest, context.measureText(label).width)
-  return Math.ceil(widest) + AXIS_LABEL_MARGIN
+  return Math.ceil(widest) + labelMargin
 }

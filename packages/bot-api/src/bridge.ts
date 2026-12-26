@@ -1,6 +1,8 @@
 /**
  * 行情 HTTP 桥的纯逻辑层：请求解析 → 市场服务分发 → 统一 JSON 形状。
  */
+import { lstat, unlink } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { instrumentFormOf } from '@dshtrading/api'
 import { SYMBOL_CATALOG, type CatalogEntry } from '@dshtrading/router/catalog'
 import type { ActiveBuySnapshot, AccountBalance, DerivativesData, DerivativesHistory, EtfRescueHistory, FundamentalsPackage, FloatChipConcentrationHistory, InstrumentAssetClass, InstrumentForm, InstrumentRef, Interval, Kline, KlineCapability, MacroCalendarEntry, MacroRateEntry, MarketDataService, NewsAggregator, NewsItem, Order, Orderbook, OrderRequest, Position, PredictionFeed, PredictionMeeting, PredictionPriceHistory, PredictionPriceHistoryRequest, SouthboundHoldingHistory, StockFundamentals, Ticker, TradeFill, TradeService, TradeTick } from '@dshtrading/api'
@@ -462,7 +464,7 @@ export class TradingBridge {
     return tickers
   }
 
-  async klines(market: string, symbol: string, interval: string, rawLimit: string | null): Promise<KlinesWire> {
+  async klines(market: string, symbol: string, interval: string, rawLimit: string | null, includeExtended = false): Promise<KlinesWire> {
     const { id, symbol: trimmed } = this.#requireMarketSymbol(market, symbol, 'klines')
     const limit = parseLimit(rawLimit, 'klines', MAX_KLINE_LIMIT)
     const candidates = this.#resolveKlinesSources(id, interval as Interval, limit)
@@ -471,7 +473,9 @@ export class TradingBridge {
     let runtimeFallbacks = 0
     for (const candidate of candidates) {
       try {
-        const klines = await candidate.service.getKlines(trimmed, interval as Interval, limit)
+        const klines = includeExtended
+          ? await candidate.service.getKlines(trimmed, interval as Interval, limit, { includeExtended: true })
+          : await candidate.service.getKlines(trimmed, interval as Interval, limit)
         return candidate.provider === undefined ? { klines } : { klines, provider: candidate.provider }
       } catch (error) {
         lastError = error
@@ -685,6 +689,33 @@ export class TradingBridge {
 
   async deleteCustomIndicator(id: string): Promise<{ ok: boolean; removed: boolean }> {
     return { ok: true, removed: this.host.customIndicatorsStore ? await this.host.customIndicatorsStore.remove(id) : false }
+  }
+
+  async deleteWorkspaceFile(body: unknown): Promise<{ ok: true; path: string }> {
+    const input = (isObj(body) ? body : {}) as { path?: unknown }
+    const rawPath = typeof input.path === 'string' ? input.path.trim() : ''
+    if (rawPath === '') throw new BridgeProtocolError(400, 'files delete: path is required')
+    if (!isAbsolute(rawPath)) throw new BridgeProtocolError(400, 'files delete: path must be absolute')
+    let st
+    try {
+      st = await lstat(rawPath)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      if (code === 'ENOENT') throw new BridgeProtocolError(404, 'file not found')
+      if (code === 'EACCES' || code === 'EPERM') throw new BridgeProtocolError(403, 'permission denied')
+      throw new BridgeProtocolError(500, error instanceof Error ? error.message : String(error))
+    }
+    if (st.isDirectory()) throw new BridgeProtocolError(400, 'files delete: deleting directories is not supported')
+    if (!st.isFile() && !st.isSymbolicLink()) throw new BridgeProtocolError(400, 'files delete: unsupported file type')
+    try {
+      await unlink(rawPath)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      if (code === 'ENOENT') throw new BridgeProtocolError(404, 'file not found')
+      if (code === 'EACCES' || code === 'EPERM') throw new BridgeProtocolError(403, 'permission denied')
+      throw new BridgeProtocolError(500, error instanceof Error ? error.message : String(error))
+    }
+    return { ok: true, path: rawPath }
   }
 
   async knowledgeCards(): Promise<KnowledgeCardsWire> {
@@ -1431,6 +1462,7 @@ export const BRIDGE_WRITE_ROUTES: readonly BridgeWriteRoute[] = [
   wr('POST', '/holdings/confirm', ['holdings'], ({ bridge, body }) => bridge.confirmHoldings(body)),
   wr('POST', '/holdings/discard', ['holdings'], ({ bridge, body }) => bridge.discardHoldings(body)),
   wr('POST', '/knowledge/import', ['knowledge'], ({ bridge, body }) => bridge.importKnowledge(body)),
+  wr('POST', '/files/delete', [], ({ bridge, body }) => bridge.deleteWorkspaceFile(body)),
 ]
 
 export function resolveWriteRoute(routes: readonly BridgeWriteRoute[], method: string, pathname: string): BridgeWriteRoute | undefined {
@@ -1444,7 +1476,7 @@ type GetHandler = (bridge: TradingBridge, search: URLSearchParams) => unknown | 
 const GET_ROUTES: Record<string, GetHandler> = {
   '/markets': b => b.markets(),
   '/tickers': (b, s) => { const p = s.get('provider'); return b.tickers(s.get('market') ?? '', (s.get('symbols') ?? '').split(','), p || undefined) },
-  '/klines': (b, s) => b.klines(s.get('market') ?? '', s.get('symbol') ?? '', s.get('interval') ?? '1d', s.get('limit')),
+  '/klines': (b, s) => b.klines(s.get('market') ?? '', s.get('symbol') ?? '', s.get('interval') ?? '1d', s.get('limit'), s.get('extended') === 'true' || s.get('extended') === '1'),
   '/symbols': (b, s) => b.symbols(s.get('market') ?? '', s.get('query') ?? undefined),
   '/fundamentals': (b, s) => b.fundamentals(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/active-buy': (b, s) => b.activeBuy(s.get('market') ?? '', s.get('symbol') ?? ''),

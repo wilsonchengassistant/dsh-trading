@@ -46,6 +46,7 @@
 .tradfiNoticeDetail { min-width: 0; }
 .stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--dsw-futu-text-secondary); flex: none; }
 .stat label { color: var(--dsw-futu-text-muted); margin-right: 4px; }
+.statLabelShort { display: none; }
 
 .toolbar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 2px 0;
@@ -62,7 +63,15 @@
 .intervalTab:hover { color: var(--dsw-futu-text-primary); background: var(--dsw-futu-bg-surface-hover); }
 .intervalTab[data-active='true'] { color: var(--dsw-futu-bg-base); font-weight: 600; background: var(--dsw-futu-text-primary); }
 
-.toolbarActions { position: relative; margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.toolbarActions { position: relative; margin-left: auto; flex: 1 1 auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.extendedToggle {
+  margin-right: auto;
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
+  font-size: 11.5px; color: var(--dsw-futu-text-secondary); cursor: pointer; user-select: none; white-space: nowrap;
+  border-radius: var(--dsw-futu-radius-md);
+}
+.extendedToggle:hover { color: var(--dsw-futu-text-primary); background: var(--dsw-futu-bg-surface-hover); }
+.extendedToggle input { margin: 0; accent-color: var(--dsw-futu-accent); cursor: pointer; }
 .indicatorAnchor { position: relative; }
 .signalAnchor { position: relative; display: inline-flex; align-items: center; }
 .signalToggle { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -100,10 +109,13 @@
 .paramEditor, .scopeEditor { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 6px; border-top: 1px dashed var(--dsw-futu-border-default); }
 .scopeEditor { gap: 4px; }
 .paramRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.paramRowLabel { display: inline-flex; align-items: center; gap: 7px; min-width: 0; cursor: pointer; }
 .paramRow input, .paramRow select {
   width: 120px; box-sizing: border-box; padding: 3px 6px; border: 1px solid var(--dsw-futu-border-default);
   border-radius: var(--dsw-futu-radius-sm); font: inherit; font-variant-numeric: tabular-nums; background: var(--dsw-futu-bg-base); color: inherit;
 }
+.paramRow input[type='checkbox'] { width: auto; padding: 0; margin: 0; flex-shrink: 0; accent-color: var(--dsw-futu-accent); }
+.paramRow input:disabled { opacity: 0.45; }
 .paramActions, .scopeActions { display: flex; justify-content: flex-end; gap: 6px; }
 .scopeActions { padding-bottom: 2px; }
 .paramScopeRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
@@ -135,6 +147,15 @@
 }
 .quickIndicatorTag:hover { color: var(--dsw-futu-text-primary); background: var(--dsw-futu-bg-surface-hover); }
 .quickIndicatorTag[data-active='true'] { color: var(--dsw-futu-text-primary); font-weight: 700; background: var(--dsw-futu-bg-surface-active); }
+.quickIndicatorTag[data-params-open='true'] { outline: 1px solid var(--dsw-futu-accent); }
+.quickParamPopover {
+  position: fixed; z-index: 60; width: 264px; max-height: 70vh; overflow-y: auto;
+  background: var(--dsw-futu-bg-base); border: 1px solid var(--dsw-futu-border-default);
+  border-radius: var(--dsw-futu-radius-lg); box-shadow: var(--dsw-futu-shadow-md);
+  padding: 8px 10px 10px; font-size: 12px; color: var(--dsw-futu-text-primary);
+}
+.quickParamHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; }
+.quickParamTitle { font-size: 12.5px; font-weight: 700; color: var(--dsw-futu-text-primary); }
 
 .statusBar { align-items: center; gap: 14px; padding: 4px 0 2px; border-top: 1px solid var(--dsw-futu-border-subtle); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dsw-futu-text-secondary); }
 .statusSession { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; white-space: nowrap; }
@@ -149,4 +170,11 @@
 .ratioLegendItem { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ratioLegendSwatch { width: 10px; height: 10px; border-radius: 2px; flex: none; border: 1px solid var(--dsw-futu-border-default); }
 .root button:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }
+@media (max-width: 640px) {
+  .root { padding: 6px 4px 4px; }
+  .stats { gap: 4px 10px; font-size: 11px; }
+  .stat label { margin-right: 2px; }
+  .statLabelFull { display: none; }
+  .statLabelShort { display: inline; }
+}
 @media (prefers-reduced-motion: reduce) { .intervalTab, .pickerButton, .quickIndicatorTag { transition: none; } }

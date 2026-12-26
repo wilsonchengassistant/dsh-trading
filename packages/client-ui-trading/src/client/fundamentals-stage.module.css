@@ -97,8 +97,11 @@
 .groupRow { background: var(--dsw-futu-bg-surface-hover); cursor: pointer; user-select: none; }
 .groupRow td { font-weight: 700; }
 .indicatorRow { cursor: pointer; transition: background-color 0.12s ease; }
-.indicatorRow[data-active='true'],
-.indicatorRow[data-active='true'] td:first-child { background: var(--dsw-futu-accent-subtle); color: var(--dsw-futu-vwap); font-weight: 600; }
+.indicatorRow[data-active='true'] { background: var(--dsw-futu-accent-subtle); color: var(--dsw-futu-vwap); font-weight: 600; }
+.indicatorRow[data-active='true'] td:first-child {
+  background: linear-gradient(var(--dsw-futu-accent-subtle), var(--dsw-futu-accent-subtle)), var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-vwap); font-weight: 600;
+}
 .indicatorName { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 .indicatorDot { width: 4px; height: 4px; border-radius: 50%; background: var(--dsw-futu-accent); }
 .cellValue { font-weight: 600; color: var(--dsw-futu-text-primary); }
@@ -221,4 +224,27 @@
   border-top-color: var(--dsw-futu-accent); border-radius: 50%; animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .navItem, .indicatorRow, .spinner { transition: none; animation: none; } }
+.navToggleBtn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex-shrink: 0; border-radius: var(--dsw-futu-radius-sm, 6px);
+  border: 1px solid var(--dsw-futu-border-default); background: var(--dsw-futu-bg-base);
+  color: var(--dsw-futu-text-secondary); cursor: pointer; font-size: 16px; line-height: 1; padding: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.navToggleBtn:hover { background: var(--dsw-futu-bg-surface-hover); color: var(--dsw-futu-text-primary); border-color: var(--dsw-futu-border-active); }
+.navToggleBtn:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }
+@media (max-width: 640px) {
+  .topBar { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+  .navTree { width: 132px; }
+  .stageContent { padding: 8px 10px; gap: 10px; }
+  .matrixTable th:first-child, .matrixTable td:first-child {
+    min-width: 104px; max-width: 120px; width: 112px;
+    white-space: normal; word-break: break-word; line-height: 1.25;
+    padding-left: 8px; padding-right: 6px; font-size: 11px;
+  }
+  .matrixTable th:not(:first-child), .matrixTable td:not(:first-child) {
+    padding-left: 6px; padding-right: 6px;
+  }
+  .indicatorName { min-width: 0; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .navItem, .navToggleBtn, .indicatorRow, .spinner { transition: none; animation: none; } }

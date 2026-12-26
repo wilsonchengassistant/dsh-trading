@@ -798,7 +798,7 @@ export interface KlineCapability {
  */
 export interface MarketDataService {
   getTicker(symbol: string): Promise<Ticker>
-  getKlines(symbol: string, interval: Interval, limit?: number): Promise<Kline[]>
+  getKlines(symbol: string, interval: Interval, limit?: number, opts?: { includeExtended?: boolean }): Promise<Kline[]>
   /**
    * K 线能力声明（可选，2026-10-15 跨源 K 线路由；语义见 KlineCapability）：本源能诚实
    * 服务的 (周期, 请求深度) 清单。桥据它做跨源解析——active 覆盖请求就用 active，只有
