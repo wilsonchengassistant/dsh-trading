@@ -4,13 +4,13 @@
  * 契约：IndicatorOutput 的 lineStyle / showLastValue 都是**可选**字段，缺省值分别是
  * 'solid' 与 false——存量指标的渲染必须逐字不变（实线、不挂轴标签）。声明了才生效：
  * 'dashed' 映射到 lightweight-charts 的 LineStyle.Dashed，showLastValue 打开
- * lastValueVisible，使该序列最新值以实心价签落在所属价格轴上（主图叠加为左轴）。
+ * lastValueVisible，使该序列最新值以实心价签落在所属价格轴上（主图叠加为右轴价格轴）。
  */
 import { describe, expect, it } from 'vitest'
 import { LineStyle } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, SeriesType, UTCTimestamp } from 'lightweight-charts'
 import type { IndicatorOutput } from '@dshtrading/indicators'
-import { syncIndicators } from '../src/client/TvChart.tsx'
+import { CHART_AXIS_SIDES, syncIndicators } from '../src/client/TvChart.tsx'
 import type { TvIndicatorGroup } from '../src/client/TvChart.tsx'
 
 interface FakeSeriesRecord {
@@ -67,13 +67,25 @@ describe('指标输出的线型与价格轴标签', () => {
     // When 同步进主图叠加
     sync(fake.chart, [slNow])
 
-    // Then 序列落在主图（pane 0），走左轴价格刻度，线型与轴标签按声明生效
+    // Then 序列落在主图（pane 0），走右轴价格刻度，线型与轴标签按声明生效
     expect(fake.created).toHaveLength(1)
     expect(fake.created[0]?.pane).toBe(0)
     expect(fake.created[0]?.options.lineStyle).toBe(LineStyle.Dashed)
     expect(fake.created[0]?.options.lastValueVisible).toBe(true)
-    expect(fake.created[0]?.options.priceScaleId).toBe('left')
+    expect(fake.created[0]?.options.priceScaleId).toBe('right')
     expect(fake.created[0]?.options.color).toBe('#2ba471')
+  })
+
+  it('用户看到的双轴是左百分比、右价格（主图叠加与价格轴同侧，百分比轴留镜像序列）', () => {
+    // Given 双轴侧别常量（双轴换边 2026-12-26：此前左价右 % 已按 owner 要求对调）
+    // Then 价格轴在右、百分比轴在左
+    expect(CHART_AXIS_SIDES).toEqual({ price: 'right', percent: 'left' })
+    // And 主图叠加序列落的价格轴就是常量声明的那一侧
+    const fake = createFakeChart()
+    sync(fake.chart, [{
+      key: 'MA', kind: 'line', color: '#e6a23c', values: [10, 11, 12], precision: 2,
+    }])
+    expect(fake.created[0]?.options.priceScaleId).toBe(CHART_AXIS_SIDES.price)
   })
 
   it('用户不声明这两个字段时，存量输出维持实线与不挂轴标签', () => {

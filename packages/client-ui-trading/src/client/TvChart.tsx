@@ -184,6 +184,13 @@ export function subIndicatorPaneIndex(groupIndex: number): number {
   return 1 + groupIndex
 }
 
+/**
+ * 双轴换边（owner 2026-12-26）：左轴 = 相对涨跌幅（% 标签），右轴 = 价格。
+ * 主序列 / pane-0 叠加指标挂 price 侧，透明镜像序列挂 percent 侧（其 priceFormat
+ * 为百分数 formatter）；自绘的盘中彩色刻度也按这一侧别渲染。改侧别只动这一处。
+ */
+export const CHART_AXIS_SIDES = { price: 'right', percent: 'left' } as const
+
 function mirrorPercentFormat(refPriceRef: { current: number | null }): PriceFormatCustom {
   return { type: 'custom', minMove: 0.01, formatter: (price: BarPrice): string => percentLabel(Number(price), refPriceRef.current) }
 }
@@ -234,7 +241,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const fixedPercentRef = percentAxisRef(props.percentRef)
   const syncRefPriceRef = useRef<(() => void) | null>(null)
   const mirrorFormatRafRef = useRef(0)
-  const rightAxisMinWidthRef = useRef(0)
+  const percentAxisMinWidthRef = useRef(0)
   const mainRefs = useRef(new Map<string, Map<string, ISeriesApi<SeriesType>>>())
   const subRefs = useRef(new Map<string, Map<string, ISeriesApi<SeriesType>>>())
   const [paneTops, setPaneTops] = useState<number[]>([])
@@ -304,9 +311,11 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     })
     chartRef.current = chart
 
+    // 双轴（owner 2026-12-26 换边）：左轴 = 相对涨跌幅（百分数，镜像序列的 priceFormat），
+    // 右轴 = 价格（主序列与 pane-0 叠加指标）。此前左价右 % 已按 owner 要求对调。
     const mainSeries = isIntradayChart
       ? chart.addSeries(AreaSeries, {
-          priceScaleId: 'left',
+          priceScaleId: CHART_AXIS_SIDES.price,
           ...(darkNow ? AREA_THEME.dark : AREA_THEME.light),
           lineWidth: 2,
           priceLineVisible: !isMini,
@@ -321,7 +330,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
           },
         })
       : chart.addSeries(CandlestickSeries, {
-          priceScaleId: 'left',
+          priceScaleId: CHART_AXIS_SIDES.price,
           ...candlePaletteOptions(propsRef.current.colorMode),
           priceLineVisible: !isMini,
           priceLineWidth: 1,
@@ -331,6 +340,8 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     candleRef.current = mainSeries
 
     const mkMirror = (lastValueVisible: boolean) => chart.addSeries(LineSeries, {
+      // 镜像序列挂在左轴：formatter 输出百分比标签 → 左轴显示涨跌幅，右轴显示价格。
+      priceScaleId: CHART_AXIS_SIDES.percent,
       color: 'rgba(0,0,0,0)',
       lineWidth: 1 as const,
       priceLineVisible: false,
@@ -389,7 +400,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       subRefs.current.clear()
       prevCloseLineRef.current = null
       prevRef.current = null
-      rightAxisMinWidthRef.current = 0
+      percentAxisMinWidthRef.current = 0
       chart.remove()
       chartRef.current = null
       candleRef.current = null
@@ -556,9 +567,10 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         percentLabelCandidates({ minPrice, maxPrice, minClose, maxClose, ref: percentAxisRef(propsRef.current.percentRef) }),
         isNarrow ? 14 : undefined,
       )
-      if (!isMini && chart !== null && minWidth > 0 && minWidth !== rightAxisMinWidthRef.current) {
-        rightAxisMinWidthRef.current = minWidth
-        chart.applyOptions({ rightPriceScale: { minimumWidth: minWidth } })
+      if (!isMini && chart !== null && minWidth > 0 && minWidth !== percentAxisMinWidthRef.current) {
+        percentAxisMinWidthRef.current = minWidth
+        // 百分比轴换到左侧后，防抖动宽度下限落在 leftPriceScale。
+        chart.applyOptions({ leftPriceScale: { minimumWidth: minWidth } })
       }
     }
     const last = bars[bars.length - 1]
@@ -867,10 +879,10 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
             {!hideLabel && (
               <>
                 <span data-dshtrading-mq-color-tick={tick.direction} style={{ ...tickBaseStyle, top: labelTop, left: 0, width: Math.max(0, intradayAxes.leftWidth - 6), textAlign: 'right', color: tickColor }}>
-                  {tick.priceText}
+                  {tick.pctText}
                 </span>
                 <span style={{ ...tickBaseStyle, top: labelTop, right: 2, width: Math.max(0, intradayAxes.rightWidth - 8), textAlign: 'left', color: tickColor }}>
-                  {tick.pctText}
+                  {tick.priceText}
                 </span>
               </>
             )}
@@ -1137,7 +1149,7 @@ function outputLineStyle(output: IndicatorOutput): LineStyle {
 }
 
 function createSeries(chart: IChartApi, output: IndicatorOutput, paneIndex: number, dark: boolean, colorMode?: ColorMode): ISeriesApi<SeriesType> {
-  const priceScaleId = paneIndex === 0 ? { priceScaleId: 'left' as const } : {}
+  const priceScaleId = paneIndex === 0 ? { priceScaleId: CHART_AXIS_SIDES.price } : {}
   const priceFormat = outputPriceFormat(output)
   const color = resolveOutputColor(output, dark, colorMode)
   if (output.kind === 'histogram') {
