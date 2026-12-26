@@ -7,7 +7,11 @@ import { createPortal } from 'react-dom'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MarketLocaleKey } from './contract.ts'
 import { currentSessionId } from './current-session.ts'
+import { readJson, writeJson } from './store.ts'
+import { IconArchive, IconPin } from './icons.tsx'
 import css from './chat-switcher.module.css'
+
+const PINNED_KEY = 'dshtrading.home.history.pinned.v1'
 
 type Translate = (key: MarketLocaleKey, params?: Record<string, string | number>) => string
 
@@ -29,12 +33,15 @@ export interface ChatSwitcherProps {
   useSessions?: <T>(selector: (value: SessionListState) => T) => T
   openSession(sessionId: string): void
   startNewSession(workspaceId?: string): void
+  archiveSession?(sessionId: string): void
 }
 
 interface SessionRow {
   id: string
   title: string
   updatedAt: number
+  running: boolean
+  pinned: boolean
 }
 
 interface WorkspaceGroup {
@@ -45,27 +52,42 @@ interface WorkspaceGroup {
 
 const POPOVER_WIDTH = 300
 
-function lookupSession(byId: SessionListState['byId'] | undefined, id: string): { displayTitle?: string; title?: string; updatedAt?: number; blank?: boolean; origin?: string } | undefined {
+function lookupSession(byId: SessionListState['byId'] | undefined, id: string): { displayTitle?: string; title?: string; updatedAt?: number; blank?: boolean; origin?: string; running?: boolean } | undefined {
   if (byId === undefined) return undefined
-  return (byId as Record<string, { displayTitle?: string; title?: string; updatedAt?: number; blank?: boolean; origin?: string } | undefined>)[id]
+  return (byId as Record<string, { displayTitle?: string; title?: string; updatedAt?: number; blank?: boolean; origin?: string; running?: boolean } | undefined>)[id]
+}
+
+function readPinnedIds(): string[] {
+  const raw = readJson<unknown>(PINNED_KEY, [])
+  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string' && id !== '') : []
 }
 
 export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
-  const { t, useWorkspaces, useSessions, openSession, startNewSession } = props
+  const { t, useWorkspaces, useSessions, openSession, startNewSession, archiveSession } = props
   const workspacesSnap = useWorkspaces ? useWorkspaces(v => v) : undefined
   const sessionsSnap = useSessions ? useSessions(v => v) : undefined
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedIds())
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 44, maxHeight: 400 })
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
+  const togglePin = (sessionId: string): void => {
+    setPinnedIds(prev => {
+      const next = prev.includes(sessionId) ? prev.filter(id => id !== sessionId) : [sessionId, ...prev]
+      writeJson(PINNED_KEY, next)
+      return next
+    })
+  }
+
   const activeId = props.sessionId ?? currentSessionId()
 
   const groups = useMemo<WorkspaceGroup[]>(() => {
     const archived = new Set(workspacesSnap?.archivedSessionIds ?? [])
+    const pinnedSet = new Set(pinnedIds)
     const items = workspacesSnap?.items ?? []
     const byId = sessionsSnap?.byId
     const out: WorkspaceGroup[] = []
@@ -80,13 +102,16 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
         const rec = lookupSession(byId, id)
         if (rec === undefined || rec.blank === true || rec.origin === 'subagent') continue
         const rawTitle = rec.displayTitle?.trim() || rec.title?.trim() || id
-        sessions.push({ id, title: rawTitle, updatedAt: rec.updatedAt ?? 0 })
+        sessions.push({ id, title: rawTitle, updatedAt: rec.updatedAt ?? 0, running: rec.running === true, pinned: pinnedSet.has(id) })
       }
-      sessions.sort((a, b) => b.updatedAt - a.updatedAt)
+      sessions.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+        return b.updatedAt - a.updatedAt
+      })
       out.push({ workspaceId: wsId, title: wsTitle, sessions })
     }
     return out
-  }, [workspacesSnap, sessionsSnap])
+  }, [workspacesSnap, sessionsSnap, pinnedIds])
 
   const filteredGroups = useMemo<WorkspaceGroup[]>(() => {
     const q = query.trim().toLowerCase()
@@ -156,6 +181,7 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
         title={t('chat.switcher.title')}
         onClick={() => {
           setQuery('')
+          setPinnedIds(readPinnedIds())
           setOpen(prev => !prev)
         }}
       >
@@ -220,20 +246,56 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
                     group.sessions.map(session => {
                       const isActive = session.id === activeId
                       return (
-                        <button
+                        <div
                           key={session.id}
-                          type="button"
-                          role="menuitem"
-                          className={css.item}
+                          className={css.itemRow}
                           data-active={isActive ? 'true' : undefined}
-                          onClick={() => {
-                            setOpen(false)
-                            if (!isActive) openSession(session.id)
-                          }}
+                          data-pinned={session.pinned ? 'true' : undefined}
                         >
-                          <span className={css.itemTitle}>{session.title}</span>
-                          {isActive && <span className={css.check} aria-hidden="true">✓</span>}
-                        </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={css.item}
+                            onClick={() => {
+                              setOpen(false)
+                              if (!isActive) openSession(session.id)
+                            }}
+                          >
+                            <span className={css.dot} data-running={session.running ? 'true' : undefined} aria-hidden="true" />
+                            <span className={css.itemTitle}>{session.title}</span>
+                            {isActive && <span className={css.check} aria-hidden="true">✓</span>}
+                          </button>
+                          <span className={css.itemActions}>
+                            <button
+                              type="button"
+                              className={css.actionBtn}
+                              data-pinned={session.pinned ? 'true' : undefined}
+                              aria-pressed={session.pinned}
+                              title={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                              aria-label={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                              onClick={e => {
+                                e.stopPropagation()
+                                togglePin(session.id)
+                              }}
+                            >
+                              <IconPin size={13} pressed={session.pinned} />
+                            </button>
+                            {archiveSession !== undefined && (
+                              <button
+                                type="button"
+                                className={css.actionBtn}
+                                title={t('browser.menu.archive')}
+                                aria-label={t('browser.menu.archive')}
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  archiveSession(session.id)
+                                }}
+                              >
+                                <IconArchive size={13} />
+                              </button>
+                            )}
+                          </span>
+                        </div>
                       )
                     })
                   )}

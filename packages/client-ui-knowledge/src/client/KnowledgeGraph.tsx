@@ -1,7 +1,7 @@
 /**
  * KnowledgeGraph.tsx — force-graph Canvas wrapper (Obsidian tag-hub topology).
  */
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import ForceGraph from 'force-graph'
 import type { KnowledgeCard, KnowledgeGraphData, KnowledgeGraphNode } from '@dshtrading/knowledge'
 
@@ -9,10 +9,10 @@ const CLUSTER_COLORS = [
   '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899',
   '#06b6d4', '#6366f1', '#14b8a6', '#f97316', '#64748b',
 ]
-const TAG_HUB_COLOR = '#7c8aa0'
+export const TAG_HUB_COLOR = '#7c8aa0'
 const UNTAGGED_CLUSTER = 'untagged'
 
-function getClusterColor(cluster: string): string {
+export function getClusterColor(cluster: string): string {
   let hash = 0
   for (let i = 0; i < cluster.length; i++) {
     hash = ((hash << 5) - hash + cluster.charCodeAt(0) * 31 + cluster.charCodeAt(i)) | 0
@@ -25,6 +25,22 @@ function isTagHub(node: { type?: string } | null | undefined): boolean {
 }
 
 /** Pure tooltip formatter exported for deterministic PBT (BUG-051). */
+function isDarkTheme(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.body.hasAttribute('data-ds-dark-theme')
+    || document.documentElement.getAttribute('data-theme') === 'dark'
+    || document.body.getAttribute('data-theme') === 'dark'
+}
+
+function shortNodeLabel(node: KnowledgeGraphNode): string {
+  if (isTagHub(node)) return `#${node.label || ''}`
+  const ticker = node.raw?.tickers?.[0]?.trim()
+  if (ticker) return ticker
+  const raw = (node.label || '').trim()
+  const head = raw.split(/[：:—\-|]/)[0]?.trim() || raw
+  return head.length > 16 ? `${head.slice(0, 15)}…` : head
+}
+
 export function formatKnowledgeNodeLabel(node: KnowledgeGraphNode): string {
   if (isTagHub(node)) return '#' + node.label
   const raw = node.raw
@@ -68,6 +84,7 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
   selectedCardIdRef.current = selectedCardId
 
   const hoverNodeRef = useRef<KnowledgeGraphNode | null>(null)
+  const [hoveredCard, setHoveredCard] = useState<KnowledgeCard | null>(null)
   const highlightNodesRef = useRef<Set<string>>(new Set())
   const highlightLinksRef = useRef<Set<string>>(new Set())
 
@@ -110,9 +127,10 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
         if (highlightLinksRef.current.has(key)) return l.kind === 'related' ? 3 : 2
         return l.kind === 'related' ? 1.8 : 0.7
       })
-      .nodeLabel(formatKnowledgeNodeLabel)
+      .nodeLabel(() => '')
       .onNodeHover((node: KnowledgeGraphNode | null) => {
         hoverNodeRef.current = node
+        setHoveredCard(node && !isTagHub(node) ? (node.raw ?? null) : null)
         highlightNodesRef.current.clear()
         highlightLinksRef.current.clear()
         if (node) {
@@ -140,6 +158,7 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
         const isSelected = !hub && selectedCardIdRef.current === node.id
         const isHighlighted = highlightNodesRef.current.has(node.id)
         const hasHover = highlightNodesRef.current.size > 0
+        const dark = isDarkTheme()
 
         ctx.save()
         if (hasHover && !isHighlighted && !isSelected) ctx.globalAlpha = 0.15
@@ -148,7 +167,7 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
         if (hub) {
           ctx.beginPath()
           ctx.arc(node.x, node.y, r, 0, Math.PI * 2, false)
-          ctx.fillStyle = 'rgba(250, 250, 252, 0.9)'
+          ctx.fillStyle = dark ? 'rgba(30, 41, 59, 0.92)' : 'rgba(250, 250, 252, 0.9)'
           ctx.fill()
           ctx.lineWidth = Math.max(1.2, r / 3)
           ctx.strokeStyle = color
@@ -168,29 +187,34 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
           ctx.fillStyle = color
           ctx.fill()
           ctx.lineWidth = 1
-          ctx.strokeStyle = '#ffffff'
+          ctx.strokeStyle = dark ? 'rgba(15, 23, 42, 0.7)' : '#ffffff'
           ctx.stroke()
         }
 
-        if (hub || globalScale > 1.6 || isHovered || isSelected || (isHighlighted && hasHover)) {
-          const label = hub ? `#${node.label || ''}` : (node.label || '')
-          const fontSize = hub ? Math.max(10, 12 / globalScale) : Math.max(8, Math.min(13, 11 / globalScale))
-          ctx.font = `${hub ? 600 : 400} ${fontSize}px sans-serif`
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'top'
-          const ty = node.y + r + 2
+        const label = shortNodeLabel(node)
+        const fontSize = hub ? Math.max(9.5, 11.5 / globalScale) : Math.max(8, Math.min(12, 10.5 / globalScale))
+        ctx.font = `${hub ? 600 : 500} ${fontSize}px sans-serif`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'top'
+        const ty = node.y + r + 3
+        if (dark) {
           ctx.lineWidth = 2.5
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)'
           ctx.strokeText(label, node.x, ty)
-          ctx.fillStyle = hub ? '#475569' : '#1a1e24'
-          ctx.fillText(label, node.x, ty)
+          ctx.fillStyle = hub ? '#e2e8f0' : '#ffffff'
+        } else {
+          ctx.lineWidth = 2.5
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)'
+          ctx.strokeText(label, node.x, ty)
+          ctx.fillStyle = hub ? '#334155' : '#0f172a'
         }
+        ctx.fillText(label, node.x, ty)
         ctx.restore()
       })
 
     const collideForce = Object.assign((alpha: number) => {
       const nodes = graph.graphData().nodes as any[]
-      const radii = nodes.map((n) => nodeRadius(n) + 2.5)
+      const radii = nodes.map((n) => nodeRadius(n) + (isTagHub(n) ? 16 : 10))
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i]
         if (typeof a.x !== 'number' || typeof a.y !== 'number') continue
@@ -217,10 +241,10 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
     }, { initialize: () => {} })
 
     graph.d3Force('collide', collideForce)
-    graph.d3Force('charge')?.strength(-90).distanceMax(420)
+    graph.d3Force('charge')?.strength(-180).distanceMax(520)
     graph.d3Force('link')
-      ?.distance((l: any) => (l.kind === 'related' ? 60 : 78))
-      .strength((l: any) => (l.kind === 'related' ? 0.7 : 0.35))
+      ?.distance((l: any) => (l.kind === 'related' ? 76 : 96))
+      .strength((l: any) => (l.kind === 'related' ? 0.6 : 0.3))
     graph.graphData({ nodes: data.nodes.map((n) => ({ ...n })), links: data.links.map((l) => ({ ...l })) })
 
     let didFit = false
@@ -247,5 +271,37 @@ export const KnowledgeGraph = forwardRef<KnowledgeGraphHandle, KnowledgeGraphPro
     }
   }, [data])
 
-  return <div ref={containerRef} className="dshtrading-knowledge-graph-canvas" style={{ width: '100%', height: '100%' }} />
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <div ref={containerRef} className="dshtrading-knowledge-graph-canvas" style={{ width: '100%', height: '100%' }} />
+      {hoveredCard !== null && (
+        <div
+          role="tooltip"
+          data-dshtrading-knowledge-hover-card=""
+          style={{
+            position: 'absolute',
+            right: 12,
+            bottom: 12,
+            zIndex: 55,
+            maxWidth: 320,
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: 'rgba(20, 24, 31, 0.94)',
+            border: '1px solid rgba(148, 163, 184, 0.25)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.32)',
+            color: '#f8fafc',
+            fontSize: 11.5,
+            lineHeight: 1.45,
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ fontWeight: 600, marginBottom: 4, color: '#60a5fa' }}>{hoveredCard.title}</div>
+          <div style={{ color: '#cbd5e1', marginBottom: 6 }}>{hoveredCard.summary}</div>
+          <div style={{ color: '#94a3b8', fontSize: 10.5 }}>
+            {hoveredCard.source.author} · {hoveredCard.tags.join(', ')}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 })

@@ -174,7 +174,13 @@ export function apply(ctx: ClientContext): void {
 
   ctx.slots.inject('conversation.session.header.actions' as never, () => ctx.slots.register({
     name: 'conversation.session.header.actions', id: 'dshtrading-chat-switcher', order: -100, locale: NS,
-    inject: () => ({ openSession, startNewSession }),
+    inject: () => ({
+      openSession,
+      startNewSession,
+      archiveSession: (sessionId: string) => {
+        uiWorkspace()?.archiveSession(sessionId).catch(e => console.warn('[dsh-trading] session archive rejected:', e))
+      },
+    }),
   } as never, ChatSwitcher as never))
 
   ctx.inject(['layout', 'slots'] as never, scope => {

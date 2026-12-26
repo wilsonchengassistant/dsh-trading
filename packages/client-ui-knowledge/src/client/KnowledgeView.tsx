@@ -24,7 +24,7 @@ import {
 } from './filter-state.ts'
 import { exportKnowledgeFileName, exportKnowledgeText, importPlanSummary, parseImportFileText } from './import-export.ts'
 import { IconKnowledge, IconSearch } from './icons.tsx'
-import { KnowledgeGraph, type KnowledgeGraphHandle } from './KnowledgeGraph.tsx'
+import { KnowledgeGraph, TAG_HUB_COLOR, getClusterColor, type KnowledgeGraphHandle } from './KnowledgeGraph.tsx'
 import type { KnowledgeLocaleKey } from './contract.ts'
 import css from './KnowledgeView.module.css'
 
@@ -234,6 +234,34 @@ export function KnowledgeView({ t, bridge }: KnowledgeViewProps) {
   }, [])
 
   const clusterCount = useMemo(() => new Set(filteredCards.map((c) => c.tags[0] ?? 'untagged')).size, [filteredCards])
+  const clusterLegend = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of filteredCards) {
+      const key = c.tags[0] ?? 'untagged'
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([cluster, count]) => ({ cluster, count, color: getClusterColor(cluster) }))
+  }, [filteredCards])
+  const [legendOpen, setLegendOpen] = useState(false)
+  const legendRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!legendOpen) return
+    const onPointerDown = (e: PointerEvent): void => {
+      if (legendRef.current?.contains(e.target as Node)) return
+      setLegendOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setLegendOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [legendOpen])
   const exportTitle = filteredCards.length === 0
     ? t('kv.io.exportEmpty')
     : exportTooLarge || filteredCards.length > KNOWLEDGE_BUNDLE_MAX_CARDS
@@ -273,20 +301,52 @@ export function KnowledgeView({ t, bridge }: KnowledgeViewProps) {
               onChange={(e) => setFilter('query', e.target.value)}
             />
           </div>
-          {selectConfigs.map((cfg) => (
-            <select key={cfg.key} className={cx(p.select, css.filterSelect)} value={filters[cfg.key]} onChange={(e) => setFilter(cfg.key, e.target.value)}>
-              <option value="">{t(cfg.allKey)}</option>
-              {cfg.options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-            </select>
-          ))}
+          <div className={css.selectGrid}>
+            {selectConfigs.map((cfg) => (
+              <select key={cfg.key} className={cx(p.select, css.filterSelect)} value={filters[cfg.key]} onChange={(e) => setFilter(cfg.key, e.target.value)}>
+                <option value="">{t(cfg.allKey)}</option>
+                {cfg.options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            ))}
+          </div>
           {hasActiveFilters && <button type="button" className={cx(p.btn, p.btnSm, p.btnGhost)} onClick={resetFilters}>{t('kv.filter.reset')}</button>}
         </div>
 
-        <div className={p.row}>
+        <div className={cx(p.row, css.actionsRow)}>
           <button type="button" className={cx(p.btn, p.btnSm)} onClick={handleExport} disabled={filteredCards.length === 0} title={exportTitle}>{t('kv.io.export')}</button>
           <button type="button" className={cx(p.btn, p.btnSm)} onClick={() => fileInputRef.current?.click()}>{t('kv.io.import')}</button>
           <input ref={fileInputRef} type="file" accept="application/json,.json" className={css.ioFileInput} aria-label={t('kv.io.import')} onChange={(e) => { void handleFileChange(e) }} />
           <div className={css.statsText}>{filteredCards.length} {t('kv.stats.cards')} · {clusterCount} {t('kv.stats.clusters')}</div>
+          <div ref={legendRef} className={css.legendBtnWrap}>
+            <button
+              type="button"
+              className={cx(p.btn, p.btnSm)}
+              aria-expanded={legendOpen}
+              data-dshtrading-knowledge-legend-btn=""
+              onClick={() => setLegendOpen((v) => !v)}
+            >
+              {t('kv.legend.button')}
+            </button>
+            {legendOpen && (
+              <div className={css.legendPopover} role="dialog" aria-label={t('kv.legend.title')} data-dshtrading-knowledge-legend-popover="">
+                <div className={css.legendTitle}>{t('kv.legend.title')}</div>
+                <div className={css.legendList}>
+                  {clusterLegend.map((item) => (
+                    <div key={item.cluster} className={css.legendRow}>
+                      <span className={css.legendDot} style={{ background: item.color }} aria-hidden="true" />
+                      <span className={css.legendName}>{item.cluster}</span>
+                      <span className={css.legendCount}>{item.count}</span>
+                    </div>
+                  ))}
+                  <div className={css.legendRow}>
+                    <span className={css.legendRing} style={{ borderColor: TAG_HUB_COLOR }} aria-hidden="true" />
+                    <span className={css.legendName}>{t('kv.legend.tagHub')}</span>
+                  </div>
+                </div>
+                <div className={css.legendNote}>{t('kv.legend.note')}</div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -376,9 +436,13 @@ export function KnowledgeView({ t, bridge }: KnowledgeViewProps) {
 
             {selectedCard.source.url && (
               <div className={p.modalFooter}>
-                <a href={selectedCard.source.url} target="_blank" rel="noopener noreferrer" className={cx(p.btn, p.btnPrimary, css.openSourceBtn)}>
-                  {t('kv.drawer.openSource')}
-                </a>
+                {/^https?:\/\//i.test(selectedCard.source.url) ? (
+                  <a href={selectedCard.source.url} target="_blank" rel="noopener noreferrer" className={cx(p.btn, p.btnPrimary, css.openSourceBtn)}>
+                    {t('kv.drawer.openSource')}
+                  </a>
+                ) : (
+                  <span className={css.statsText}>{selectedCard.source.url}</span>
+                )}
               </div>
             )}
           </div>

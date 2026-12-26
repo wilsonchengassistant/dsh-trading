@@ -8,8 +8,9 @@
   user-select: none;
 }
 
-.toolbar { justify-content: space-between; z-index: 10; }
-.filtersGroup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar { justify-content: space-between; z-index: 10; flex-direction: column; align-items: stretch; gap: 8px; }
+.filtersGroup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.selectGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; }
 
 .searchBox {
   display: flex;
@@ -28,7 +29,23 @@
 .searchInput { border: none; background: transparent; outline: none; font-family: inherit; font-size: 12px; color: var(--dsw-futu-text-primary); width: 100%; }
 .searchInput::placeholder { color: var(--dsw-futu-text-muted); }
 
-.filterSelect { width: auto; height: 28px; padding: 2px 8px; font-size: 12px; }
+.filterSelect { width: 100%; min-width: 0; height: 28px; padding: 2px 8px; font-size: 12px; }
+.actionsRow { display: flex; align-items: center; gap: 8px; width: 100%; }
+.legendBtnWrap { margin-left: auto; position: relative; flex-shrink: 0; }
+.legendPopover {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 220px;
+  padding: 10px 12px; border-radius: var(--dsw-futu-radius-md);
+  border: 1px solid var(--dsw-futu-border-default); background: var(--dsw-futu-bg-surface);
+  box-shadow: var(--dsw-futu-shadow-md); color: var(--dsw-futu-text-primary);
+}
+.legendTitle { font-size: 11.5px; font-weight: 700; margin-bottom: 8px; color: var(--dsw-futu-text-primary); }
+.legendList { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.legendRow { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.legendDot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.legendRing { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; box-sizing: border-box; flex-shrink: 0; }
+.legendName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legendCount { font-size: 11px; color: var(--dsw-futu-text-muted); font-family: var(--dsw-futu-font-mono); }
+.legendNote { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--dsw-futu-border-subtle); font-size: 10.5px; line-height: 1.4; color: var(--dsw-futu-text-muted); }
 .statsText { font-size: 11px; color: var(--dsw-futu-text-muted); font-family: var(--dsw-futu-font-mono); white-space: nowrap; }
 .ioFileInput { display: none; }
 .ioBanner { margin: 8px 12px 0; }

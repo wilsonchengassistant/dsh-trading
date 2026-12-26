@@ -50,6 +50,10 @@ export const zh = {
       'kv.io.failed': '导入失败',
       'kv.io.fileHint': '预览按本机现有卡片计算，确认后才会写入知识库',
       'kv.io.exportTooLarge': '导出内容超过上限（2000 张卡片或 8 MiB）：请先缩小筛选范围再导出，否则文件导不回来',
+      'kv.legend.button': '图例',
+      'kv.legend.title': '标签颜色映射',
+      'kv.legend.tagHub': '#标签 中心节点',
+      'kv.legend.note': '节点颜色按卡片首个标签（主主题簇）分配。',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -97,4 +101,8 @@ export const en: Record<keyof typeof zh, string> = {
       'kv.io.failed': 'Import failed',
       'kv.io.fileHint': 'Preview is computed against the cards already on this machine; nothing is written until you confirm',
       'kv.io.exportTooLarge': 'Export exceeds the limit (2000 cards or 8 MiB): narrow the filter before exporting, otherwise the file cannot be imported back',
+      'kv.legend.button': 'Colors',
+      'kv.legend.title': 'Tag color legend',
+      'kv.legend.tagHub': '#Tag hub ring',
+      'kv.legend.note': 'Node color follows each card’s first tag (primary cluster).',
 }

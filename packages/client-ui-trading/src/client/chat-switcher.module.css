@@ -146,14 +146,30 @@
   color: var(--dsw-futu-text-primary);
   background: var(--dsw-futu-bg-surface-hover);
 }
+.itemRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding-right: 4px;
+  border-radius: var(--dsw-futu-radius-sm, 6px);
+  box-sizing: border-box;
+}
+.itemRow:hover {
+  background: var(--dsw-futu-bg-surface-hover);
+}
+.itemRow[data-active='true'] {
+  background: var(--dsw-futu-accent-subtle);
+}
 .item {
   appearance: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
-  padding: 6px 10px 6px 20px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px 6px 20px;
   border: none;
   border-radius: var(--dsw-futu-radius-sm, 6px);
   background: transparent;
@@ -164,12 +180,52 @@
   text-align: left;
   cursor: pointer;
 }
-.item:hover {
-  background: var(--dsw-futu-bg-surface-hover);
-}
-.item[data-active='true'] {
-  background: var(--dsw-futu-accent-subtle);
+.itemRow[data-active='true'] .item {
   font-weight: 600;
+}
+.itemActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.actionBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-futu-radius-xs, 4px);
+  background: transparent;
+  color: var(--dsw-futu-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.itemRow:hover .actionBtn,
+.actionBtn:focus-visible,
+.actionBtn[data-pinned='true'] {
+  opacity: 1;
+}
+.actionBtn:hover {
+  color: var(--dsw-futu-text-primary);
+  background: var(--dsw-futu-bg-surface-active, rgba(148, 163, 184, 0.2));
+}
+.actionBtn[data-pinned='true'] {
+  color: var(--dsw-futu-accent);
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-futu-border-default);
+}
+.dot[data-running='true'] {
+  background: var(--dsw-futu-down);
 }
 .itemTitle {
   flex: 1;

@@ -336,3 +336,21 @@ div:has([data-dshtrading-chat-switcher]) > div:has([data-dshtrading-chat-switche
 div:has(> [data-dshtrading-chat-switcher]) {
   order: -100;
 }
+
+/* Fix Trajectory view collapsing to height: 0 inside the trading shell's flex chain. */
+[data-plugin='@deepseek-ai/dsh-client-ui-trajectory'] > [data-conversation-composer-overlay] {
+  height: calc(100dvh - 76px) !important;
+  min-height: 200px !important;
+}
+[data-slot='conversation.view']:has([data-conversation-composer-overlay]) {
+  display: block !important;
+  height: calc(100dvh - 76px) !important;
+  min-height: 200px !important;
+  overflow: visible !important;
+}
+div:has(> [data-slot='conversation.view'] [data-conversation-composer-overlay]) {
+  flex: 1 1 auto !important;
+  height: calc(100dvh - 76px) !important;
+  min-height: 200px !important;
+  overflow: hidden !important;
+}
