@@ -177,6 +177,12 @@ export function apply(ctx: ClientContext): void {
     inject: () => ({
       openSession,
       startNewSession,
+      renameSession: async (sessionId: string, title: string) => {
+        await sessions.using(sessionId as SessionTarget, { source: 'controllerOperation' }, async ref => {
+          const result = await ref.binding.session.rename(title)
+          if (!result.ok) throw new Error(result.error.message)
+        })
+      },
       archiveSession: (sessionId: string) => {
         uiWorkspace()?.archiveSession(sessionId).catch(e => console.warn('[dsh-trading] session archive rejected:', e))
       },

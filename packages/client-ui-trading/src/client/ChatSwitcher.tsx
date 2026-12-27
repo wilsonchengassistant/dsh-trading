@@ -8,7 +8,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { MarketLocaleKey } from './contract.ts'
 import { currentSessionId } from './current-session.ts'
 import { readJson, writeJson } from './store.ts'
-import { IconArchive, IconPin } from './icons.tsx'
+import { IconArchive, IconPin, IconRename } from './icons.tsx'
 import css from './chat-switcher.module.css'
 
 const PINNED_KEY = 'dshtrading.home.history.pinned.v1'
@@ -26,13 +26,20 @@ interface WorkspaceSnapshotLike {
   archivedSessionIds?: readonly string[]
 }
 
+interface SessionStatusEntryLike {
+  readonly running?: unknown
+  readonly completionUnread?: boolean
+}
+
 export interface ChatSwitcherProps {
   t: Translate
   sessionId?: string
   useWorkspaces?: <T>(selector: (value: WorkspaceSnapshotLike) => T) => T
   useSessions?: <T>(selector: (value: SessionListState) => T) => T
+  useSessionStatus?: <T>(selector: (value: ReadonlyMap<string, SessionStatusEntryLike>) => T) => T
   openSession(sessionId: string): void
   startNewSession(workspaceId?: string): void
+  renameSession?(sessionId: string, title: string): Promise<void>
   archiveSession?(sessionId: string): void
 }
 
@@ -41,6 +48,7 @@ interface SessionRow {
   title: string
   updatedAt: number
   running: boolean
+  unread: boolean
   pinned: boolean
 }
 
@@ -63,12 +71,16 @@ function readPinnedIds(): string[] {
 }
 
 export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
-  const { t, useWorkspaces, useSessions, openSession, startNewSession, archiveSession } = props
+  const { t, useWorkspaces, useSessions, useSessionStatus, openSession, startNewSession, renameSession, archiveSession } = props
   const workspacesSnap = useWorkspaces ? useWorkspaces(v => v) : undefined
   const sessionsSnap = useSessions ? useSessions(v => v) : undefined
+  const statusMap = useSessionStatus ? useSessionStatus(v => v) : undefined
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [renaming, setRenaming] = useState<{ sessionId: string; value: string } | null>(null)
+  const renamingRef = useRef<{ sessionId: string; value: string } | null>(null)
+  renamingRef.current = renaming
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedIds())
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number }>({ left: 8, top: 44, maxHeight: 400 })
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -102,7 +114,10 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
         const rec = lookupSession(byId, id)
         if (rec === undefined || rec.blank === true || rec.origin === 'subagent') continue
         const rawTitle = rec.displayTitle?.trim() || rec.title?.trim() || id
-        sessions.push({ id, title: rawTitle, updatedAt: rec.updatedAt ?? 0, running: rec.running === true, pinned: pinnedSet.has(id) })
+        const status = statusMap?.get(id)
+        const running = rec.running === true || status?.running === true
+        const unread = !running && status?.completionUnread === true
+        sessions.push({ id, title: rawTitle, updatedAt: rec.updatedAt ?? 0, running, unread, pinned: pinnedSet.has(id) })
       }
       sessions.sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
@@ -111,7 +126,7 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
       out.push({ workspaceId: wsId, title: wsTitle, sessions })
     }
     return out
-  }, [workspacesSnap, sessionsSnap, pinnedIds])
+  }, [workspacesSnap, sessionsSnap, statusMap, pinnedIds])
 
   const filteredGroups = useMemo<WorkspaceGroup[]>(() => {
     const q = query.trim().toLowerCase()
@@ -145,15 +160,20 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) { setRenaming(null); return }
     computePos()
     const focusId = requestAnimationFrame(() => { inputRef.current?.focus() })
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) }
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        if (renamingRef.current !== null) setRenaming(null)
+        else setOpen(false)
+      }
     }
     const onPointerDown = (e: PointerEvent): void => {
       const target = e.target as Node
       if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      setRenaming(null)
       setOpen(false)
     }
     const onResize = (): void => { computePos() }
@@ -245,6 +265,15 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
                   ) : (
                     group.sessions.map(session => {
                       const isActive = session.id === activeId
+                      const isRenaming = renaming?.sessionId === session.id
+                      const commitRename = (): void => {
+                        const draft = renamingRef.current
+                        if (draft === null || draft.sessionId !== session.id) return
+                        const next = draft.value.trim()
+                        setRenaming(null)
+                        if (next === '' || next === session.title || renameSession === undefined) return
+                        renameSession(session.id, next).catch(err => console.warn('[dsh-trading] session rename rejected:', err))
+                      }
                       return (
                         <div
                           key={session.id}
@@ -252,49 +281,87 @@ export function ChatSwitcher(props: ChatSwitcherProps): React.JSX.Element {
                           data-active={isActive ? 'true' : undefined}
                           data-pinned={session.pinned ? 'true' : undefined}
                         >
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className={css.item}
-                            onClick={() => {
-                              setOpen(false)
-                              if (!isActive) openSession(session.id)
-                            }}
-                          >
-                            <span className={css.dot} data-running={session.running ? 'true' : undefined} aria-hidden="true" />
-                            <span className={css.itemTitle}>{session.title}</span>
-                            {isActive && <span className={css.check} aria-hidden="true">✓</span>}
-                          </button>
-                          <span className={css.itemActions}>
-                            <button
-                              type="button"
-                              className={css.actionBtn}
-                              data-pinned={session.pinned ? 'true' : undefined}
-                              aria-pressed={session.pinned}
-                              title={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
-                              aria-label={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
-                              onClick={e => {
-                                e.stopPropagation()
-                                togglePin(session.id)
-                              }}
-                            >
-                              <IconPin size={13} pressed={session.pinned} />
-                            </button>
-                            {archiveSession !== undefined && (
+                          {isRenaming ? (
+                            <div className={css.itemEditing}>
+                              <span className={css.dot} data-running={session.running ? 'true' : undefined} data-unread={session.unread ? 'true' : undefined} aria-hidden="true" />
+                              <input
+                                type="text"
+                                className={css.renameInput}
+                                value={renaming.value}
+                                aria-label={t('browser.menu.rename')}
+                                data-dshtrading-chat-switcher-rename=""
+                                autoFocus
+                                onFocus={e => e.target.select()}
+                                onChange={e => setRenaming({ sessionId: session.id, value: e.target.value })}
+                                onKeyDown={e => {
+                                  if (e.nativeEvent.isComposing) return
+                                  if (e.key === 'Enter') { e.preventDefault(); commitRename() }
+                                  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenaming(null) }
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <>
                               <button
                                 type="button"
-                                className={css.actionBtn}
-                                title={t('browser.menu.archive')}
-                                aria-label={t('browser.menu.archive')}
-                                onClick={e => {
-                                  e.stopPropagation()
-                                  archiveSession(session.id)
+                                role="menuitem"
+                                className={css.item}
+                                onClick={() => {
+                                  setOpen(false)
+                                  if (!isActive) openSession(session.id)
                                 }}
                               >
-                                <IconArchive size={13} />
+                                <span className={css.dot} data-running={session.running ? 'true' : undefined} data-unread={session.unread ? 'true' : undefined} aria-hidden="true" />
+                                <span className={css.itemTitle}>{session.title}</span>
+                                {isActive && <span className={css.check} aria-hidden="true">✓</span>}
                               </button>
-                            )}
-                          </span>
+                              <span className={css.itemActions}>
+                                {renameSession !== undefined && (
+                                  <button
+                                    type="button"
+                                    className={css.actionBtn}
+                                    title={t('browser.menu.rename')}
+                                    aria-label={t('browser.menu.rename')}
+                                    data-dshtrading-chat-switcher-rename-btn=""
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      setRenaming({ sessionId: session.id, value: session.title })
+                                    }}
+                                  >
+                                    <IconRename size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className={css.actionBtn}
+                                  data-pinned={session.pinned ? 'true' : undefined}
+                                  aria-pressed={session.pinned}
+                                  title={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                                  aria-label={t(session.pinned ? 'browser.menu.unpin' : 'browser.menu.pin')}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    togglePin(session.id)
+                                  }}
+                                >
+                                  <IconPin size={13} pressed={session.pinned} />
+                                </button>
+                                {archiveSession !== undefined && (
+                                  <button
+                                    type="button"
+                                    className={css.actionBtn}
+                                    title={t('browser.menu.archive')}
+                                    aria-label={t('browser.menu.archive')}
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      archiveSession(session.id)
+                                    }}
+                                  >
+                                    <IconArchive size={13} />
+                                  </button>
+                                )}
+                              </span>
+                            </>
+                          )}
                         </div>
                       )
                     })

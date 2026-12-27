@@ -7,6 +7,7 @@ import {
   type TencentMarket,
   TencentRestClient,
   TradingServiceError,
+  convertAdditiveQfqToProportional,
   isoWithOffset,
   klineDateToEpochMs,
   minuteKlineTimeToEpochMs,
@@ -574,10 +575,15 @@ describe('TencentRestClient.getKlines', () => {
     // When 用户拉茅台日 K
     const klines = await client('cn', { fetchImpl: impl }).getKlines('600519', '1d', 2)
 
-    // Then 先打链首、再打链尾，两枪的 param 与 count 完全一致
-    expect(urls).toHaveLength(2)
-    expect(urls[0]).toBe('https://ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,2,qfq')
-    expect(urls[1]).toBe('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,2,qfq')
+    // Then 先打链首、再打链尾，qfq 两枪的 param 与 count 完全一致；命中链尾后仅在同主机补拉未复权 kline/kline
+    const qfqUrls = urls.filter((u) => u.includes('fqkline/get'))
+    expect(qfqUrls).toEqual([
+      'https://ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,2,qfq',
+      'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,2,qfq',
+    ])
+    expect(urls.filter((u) => u.includes('kline/kline'))).toEqual([
+      'https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=sh600519,day,,,2',
+    ])
     // Then 用链尾响应正常解析（字段序仍是开收高低量）
     expect(klines).toHaveLength(2)
     expect(klines[1]).toMatchObject({ open: 1289, close: 1297.4, high: 1297.89, low: 1288, volume: 16126 })
@@ -653,6 +659,161 @@ describe('TencentRestClient.getKlines', () => {
     // Then 保留限流语义（不退化成 TRADING_EXCHANGE_ERROR），也不打链尾
     await expect(client('cn', { fetchImpl: impl }).getKlines('600519', '1d', 2)).rejects.toMatchObject({ code: 'TRADING_RATE_LIMITED' })
     expect(urls).toHaveLength(1)
+  })
+
+  it('将腾讯减法 qfq（含 1 拆 5 拆股与大额实物/现金分红导致的负价）转为恒正等比前复权', async () => {
+    // Given 腾讯控股 00700.HK 真实量级切片：2011 年 1 拆 5 前原价 ~156（减法 qfq = -24.22），
+    // 2014 拆股后 + 2022–2026 分红与实物分派累计扣减 55.44 港元，2026-12 收 359.00
+    const qfqJson = JSON.stringify({
+      code: 0,
+      msg: '',
+      data: {
+        hk00700: {
+          qfqmonth: [
+            ['2011-11-30', '-20.12', '-26.40', '-17.84', '-27.48', '130860136'],
+            ['2011-12-30', '-23.84', '-24.22', '-23.58', '-26.94', '70129819'],
+            ['2014-06-30', '60.00', '63.35', '65.00', '58.00', '100000000'],
+            ['2021-12-31', '400.00', '408.07', '415.00', '390.00', '200000000'],
+            ['2022-10-31', '230.27', '171.87', '248.87', '164.87', '661987588'],
+            ['2026-12-24', '353.00', '359.00', '368.00', '334.20', '347404789'],
+          ],
+        },
+      },
+    })
+    const rawJson = JSON.stringify({
+      code: 0,
+      msg: '',
+      data: {
+        hk00700: {
+          month: [
+            ['2011-11-30', '176.60', '145.20', '188.00', '139.80', '130860136'],
+            ['2011-12-30', '158.00', '156.10', '159.30', '142.50', '70129819'],
+            ['2014-06-30', '114.85', '118.20', '119.85', '112.85', '100000000'],
+            ['2021-12-31', '448.73', '456.80', '463.73', '438.73', '200000000'],
+            ['2022-10-31', '264.00', '205.60', '282.60', '198.60', '661987588'],
+            ['2026-12-24', '353.00', '359.00', '368.00', '334.20', '347404789'],
+          ],
+        },
+      },
+    })
+    const { impl, urls } = stubFetch([
+      { match: 'hkfqkline/get', body: qfqJson },
+      { match: 'kline/kline', body: rawJson },
+    ])
+    const klines = await client('hk', { fetchImpl: impl }).getKlines('00700', '1M', 6)
+
+    // Then 两次请求均落同一主机，且所有历史价严格为正、最新价精确为 359.00
+    expect(urls).toEqual([
+      'https://ifzq.gtimg.cn/appstock/app/hkfqkline/get?param=hk00700,month,,,6,qfq',
+      'https://ifzq.gtimg.cn/appstock/app/kline/kline?param=hk00700,month,,,6',
+    ])
+    for (const bar of klines) {
+      expect(bar.low).toBeGreaterThan(0)
+      expect(bar.low).toBeLessThanOrEqual(Math.min(bar.open, bar.close))
+      expect(bar.high).toBeGreaterThanOrEqual(Math.max(bar.open, bar.close))
+    }
+    // 2011-12-30 拆股后 31.22，经等比除息调整落在 ~25–29 港元区间（绝非 -24.22）
+    expect(klines[1]!.close).toBeGreaterThan(20)
+    expect(klines[1]!.close).toBeLessThan(31.22)
+    expect(klines[5]!.close).toBe(359)
+  })
+
+  it('高股息内银股 4 年期减法 qfq 失真（+569%）转为真实等比含息回报且消除早期负价', () => {
+    const mk = (date: string, open: number, high: number, low: number, close: number) => {
+      const openTime = klineDateToEpochMs(date)
+      return { openTime, open, high, low, close, volume: 1_000_000, closeTime: openTime + 30 * 86_400_000 - 1 }
+    }
+    // 农行 01288.HK 逐年分红切片：2012 减法 qfq 为负 (-0.456)，2022-10 原价 2.24 / qfq 1.049，
+    // 随后 2023–2026 逐年除息（累计 1.191 港元）并涨至 7.02
+    const qfq = [
+      mk('2012-09-28', -0.186, -0.066, -0.476, -0.456),
+      mk('2022-10-31', 1.159, 1.259, 1.009, 1.049),
+      mk('2023-06-30', 1.859, 1.959, 1.759, 1.809), // 2023 除息 0.241 前
+      mk('2024-06-28', 2.450, 2.550, 2.350, 2.450), // 2024 除息 0.250 前
+      mk('2025-06-30', 4.300, 4.450, 4.200, 4.300), // 2025 除息 0.350 前
+      mk('2026-06-30', 5.550, 5.750, 5.450, 5.650), // 2026 除息 0.350 前
+      mk('2026-12-24', 6.510, 7.020, 6.240, 7.020),
+    ]
+    const raw = [
+      mk('2012-09-28', 3.050, 3.170, 2.760, 2.780),
+      mk('2022-10-31', 2.350, 2.450, 2.200, 2.240),
+      mk('2023-06-30', 3.050, 3.150, 2.950, 3.000), // D = 1.191
+      mk('2024-06-28', 3.400, 3.500, 3.300, 3.400), // D = 0.950
+      mk('2025-06-30', 5.000, 5.150, 4.900, 5.000), // D = 0.700
+      mk('2026-06-30', 5.900, 6.100, 5.800, 6.000), // D = 0.350
+      mk('2026-12-24', 6.510, 7.020, 6.240, 7.020), // D = 0.000
+    ]
+    const out = convertAdditiveQfqToProportional(qfq, raw)
+    expect(out[0]!.low).toBeGreaterThan(0)
+    expect(out[6]!.close).toBe(7.02)
+    // 精确解析解：2.24 * (3-0.241)/3 * (3.4-0.25)/3.4 * (5-0.35)/5 * (6-0.35)/6 ≈ 1.6754 -> 4年含息涨幅 ~+319%（绝非 +569%）
+    const expectedM = ((3 - 0.241) / 3) * ((3.4 - 0.25) / 3.4) * ((5 - 0.35) / 5) * ((6 - 0.35) / 6)
+    expect(out[1]!.close).toBeCloseTo(2.24 * expectedM, 3)
+    const fourYearPct = (out[6]!.close / out[1]!.close - 1) * 100
+    expect(fourYearPct).toBeGreaterThan(290)
+    expect(fourYearPct).toBeLessThan(340)
+  })
+
+  it('月 K 根内发生除息（如茅台 2026-12 中旬分红 25.60）不误判为拆股，且保留除息后真实最高价', () => {
+    const mk = (date: string, open: number, high: number, low: number, close: number) => {
+      const openTime = klineDateToEpochMs(date)
+      return { openTime, open, high, low, close, volume: 100_000, closeTime: openTime + 30 * 86_400_000 - 1 }
+    }
+    const qfq = [
+      mk('2026-10-30', 1227.30, 1367.77, 1216.40, 1366.45),
+      mk('2026-11-30', 1384.40, 1464.40, 1362.51, 1439.90),
+      mk('2026-12-25', 1438.73, 1539.75, 1424.50, 1531.49),
+    ]
+    const raw = [
+      mk('2026-10-30', 1252.90, 1393.37, 1242.00, 1392.05),
+      mk('2026-11-30', 1410.00, 1490.00, 1388.11, 1465.50),
+      mk('2026-12-25', 1464.33, 1558.73, 1450.10, 1531.49),
+    ]
+    const out = convertAdditiveQfqToProportional(qfq, raw)
+    expect(out[2]!.close).toBe(1531.49)
+    expect(out[2]!.high).toBeCloseTo(1539.75, 2)
+    expect(out[1]!.close).toBeCloseTo(1439.9, 1)
+    expect(out[0]!.close).toBeCloseTo(1392.05 * ((1465.5 - 25.6) / 1465.5), 1)
+  })
+
+  it('上游已是等比前复权（如港股 ETF 02800.HK）直接原样保留，无二次缩放偏差', () => {
+    const mk = (date: string, open: number, high: number, low: number, close: number) => {
+      const openTime = klineDateToEpochMs(date)
+      return { openTime, open, high, low, close, volume: 100_000, closeTime: openTime + 30 * 86_400_000 - 1 }
+    }
+    const qfq = [
+      mk('2002-01-31', 4.987, 5.296, 4.722, 4.744),
+      mk('2010-05-31', 12.151, 12.237, 11.167, 11.630),
+      mk('2020-05-29', 19.800, 20.400, 18.900, 19.500),
+      mk('2026-12-24', 22.760, 23.060, 21.880, 22.860),
+    ]
+    const raw = [
+      mk('2002-01-31', 11.300, 12.000, 10.700, 10.750),
+      mk('2010-05-31', 21.000, 21.150, 19.300, 20.100),
+      mk('2020-05-29', 24.750, 25.500, 23.625, 24.375),
+      mk('2026-12-24', 22.760, 23.060, 21.880, 22.860),
+    ]
+    const out = convertAdditiveQfqToProportional(qfq, raw)
+    expect(out).toEqual(qfq)
+  })
+
+  it('无 qfq 键的标的（如美团 03690）跳过 kline/kline 补拉，只发 1 次请求', async () => {
+    const dayJson = JSON.stringify({
+      code: 0,
+      msg: '',
+      data: {
+        hk03690: {
+          day: [
+            ['2026-08-27', '75.000', '76.550', '77.000', '74.500', '20000000.00', {}],
+            ['2026-08-28', '76.550', '77.500', '78.400', '76.200', '33410203.00', {}],
+          ],
+        },
+      },
+    })
+    const { impl, urls } = stubFetch([{ match: 'hkfqkline/get', body: dayJson }])
+    const klines = await client('hk', { fetchImpl: impl }).getKlines('03690', '1d', 2)
+    expect(urls).toHaveLength(1)
+    expect(klines).toHaveLength(2)
   })
 })
 

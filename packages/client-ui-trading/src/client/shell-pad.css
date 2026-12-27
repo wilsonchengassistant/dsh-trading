@@ -274,6 +274,9 @@ body[data-dshtrading-global-panel='on'] {
 
 body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] {
   display: flex !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > [class*='_centerCol'] > [data-global-panel] {

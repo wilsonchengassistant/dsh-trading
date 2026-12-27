@@ -31,6 +31,7 @@ export interface HomeHistoryInjected {
 
 export type HomeHistoryProps = PropsRuntime<'sidebar.workspaces'> & PropsLocale<'dshtrading.market'> & InjectFace<HomeHistoryInjected> & {
   useSessions?: <T>(selector: (value: SessionListState) => T) => T
+  useSessionStatus?: <T>(selector: (value: ReadonlyMap<string, { readonly running?: unknown; readonly completionUnread?: boolean }>) => T) => T
 }
 
 interface WorkspaceRow { workspaceId: string; title: string; sessionIds: string[] }
@@ -59,8 +60,9 @@ const ChevronSvg = () => (
 )
 
 export function HomeHistory(props: HomeHistoryProps) {
-  const { t, useWorkspaces, openSession, startNewSession, renameSession, forkSession, archiveSession, deleteWorkspace } = props
+  const { t, useWorkspaces, useSessionStatus, openSession, startNewSession, renameSession, forkSession, archiveSession, deleteWorkspace } = props
   const sessions = props.useSessions!((v: SessionListState) => v)
+  const statusMap = useSessionStatus ? useSessionStatus(v => v) : undefined
   const workspaces = useWorkspaces(v => v) as { items: Array<{ workspaceId?: unknown; title?: unknown; sessionIds?: unknown }>; archivedSessionIds?: string[] }
   const [open, setOpen] = useState(() => readJson<boolean>(OPEN_KEY, true))
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
@@ -315,7 +317,7 @@ export function HomeHistory(props: HomeHistoryProps) {
                   >
                     {renameState !== null ? (
                       <>
-                        <span className={css.dot} data-running={row.running ? 'true' : undefined} />
+                        <span className={css.dot} data-running={row.running ? 'true' : undefined} data-unread={!row.running && statusMap?.get(row.id)?.completionUnread === true ? 'true' : undefined} />
                         <input
                           className={css.renameInput} value={renameState.value} aria-label={t('browser.menu.rename')} autoFocus
                           onFocus={e => e.target.select()}
@@ -331,7 +333,7 @@ export function HomeHistory(props: HomeHistoryProps) {
                     ) : (
                       <>
                         <button type="button" className={css.rowMain} title={row.displayTitle} onClick={() => openSession(row.id)}>
-                          <span className={css.dot} data-running={row.running ? 'true' : undefined} />
+                          <span className={css.dot} data-running={row.running ? 'true' : undefined} data-unread={!row.running && statusMap?.get(row.id)?.completionUnread === true ? 'true' : undefined} />
                           <span className={css.title}>{row.displayTitle}</span>
                         </button>
                         <button

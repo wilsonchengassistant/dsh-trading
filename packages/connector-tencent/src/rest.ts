@@ -12,6 +12,9 @@
  *     parseHkTicker 注释）。
  *   - 日/周/月 K：GET https://ifzq.gtimg.cn/appstock/app/{fqkline,hkfqkline}/get
  *     ?param=<code>,<tf>,,,<count>,qfq → JSON data.<code>.qfq<day|week|month>。
+ *     腾讯对个股返回的 qfq 是**减法前复权**（`raw / split - cumDiv`），高分红或拆股+实物分派
+ *     标的长周期会出现负价与失真涨幅；本客户端在同源主机拉取 `appstock/app/kline/kline` 未复权序列，
+ *     经 `convertAdditiveQfqToProportional` 转为等比（乘法）前复权，保证历史价恒正且区间涨幅等于真实复权回报。
  *     同族 `web.ifzq` 前缀域名已被上游 WAF 封死（HTTP 501 挑战页，2026-10-23 实测），
  *     故日/周/月 K 按 DEFAULT_KLINE_BASE_URLS 顺序回退（ifzq → web.ifzq），详见该常量注。
  *     行字段序是 **开收高低量**（open,close,high,low,volume）——与 OHLC 直觉相反，
@@ -543,6 +546,237 @@ function parseQuoteRows(text: string): Map<string, string[]> {
 }
 
 /* ------------------------------------------------------------------ */
+/* 减法前复权（qfq）→ 等比（乘法）前复权转换                                   */
+/* ------------------------------------------------------------------ */
+
+function roundAdjustedPrice(v: number): number {
+  if (v < 0.0001) return v
+  return Math.round(v * 10_000) / 10_000
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  if (sorted.length % 2 === 1) return sorted[mid]!
+  return (sorted[mid - 1]! + sorted[mid]!) / 2
+}
+
+function parseTencentKlineRows(
+  rows: readonly unknown[],
+  sym: string,
+  mapping: TencentIntervalDef,
+  isMinute: boolean,
+): Kline[] {
+  const klines: Kline[] = []
+  for (const row of rows) {
+    if (!Array.isArray(row) || typeof row[0] !== 'string') {
+      throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Tencent klines for ${sym}: malformed row ${JSON.stringify(row)?.slice(0, 80)}`)
+    }
+    const open = num(String(row[1]))
+    const close = num(String(row[2]))
+    const high = num(String(row[3]))
+    const low = num(String(row[4]))
+    const volume = num(String(row[5]))
+    if (open === undefined || close === undefined || high === undefined || low === undefined) {
+      throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Tencent klines for ${sym}: malformed row values ${JSON.stringify(row).slice(0, 80)}`)
+    }
+    const openTime = isMinute ? minuteKlineTimeToEpochMs(row[0]) : klineDateToEpochMs(row[0])
+    klines.push({
+      openTime,
+      open,
+      high,
+      low,
+      close,
+      volume: volume ?? 0,
+      closeTime: openTime + mapping.durationMs - 1,
+    })
+  }
+  return klines
+}
+
+/**
+ * 将腾讯减法前复权序列（`P_qfq = P_raw / S - D`）与未复权序列（`P_raw`）配对，
+ * 还原各段拆股/送股因子 `S` 与逐期除息额 `ΔD`，输出等比（乘法）前复权 K 线：
+ *   - 最新一根收盘价保持与现价一致（`S = 1, M = 1`）；
+ *   - 历史价格恒为正（消除腾讯 2011 负价、内银股 2012 负价）；
+ *   - 任意两点百分比涨跌幅等于真实含息再投资回报（消除内银 4 年 +375%/+569% 失真）；
+ *   - 若上游 `qfq` 本身已是等比复权（如港股 ETF `02800.HK`）或窗口内无除权除息，原样返回。
+ */
+export function convertAdditiveQfqToProportional(
+  qfqBars: readonly Kline[],
+  rawBars: readonly Kline[],
+): Kline[] {
+  if (qfqBars.length < 2 || rawBars.length < 2) return [...qfqBars]
+
+  const rawByTime = new Map<number, Kline>()
+  for (const bar of rawBars) rawByTime.set(bar.openTime, bar)
+
+  const aligned: Array<{ readonly index: number; readonly q: Kline; readonly r: Kline }> = []
+  for (let i = 0; i < qfqBars.length; i++) {
+    const q = qfqBars[i]!
+    const r = rawByTime.get(q.openTime)
+    if (r !== undefined && r.open > 0 && r.high > 0 && r.low > 0 && r.close > 0) {
+      aligned.push({ index: i, q, r })
+    }
+  }
+
+  const n = aligned.length
+  if (n < 2 || n < Math.floor(qfqBars.length * 0.9) || aligned[n - 1]!.index !== qfqBars.length - 1) {
+    return [...qfqBars]
+  }
+
+  // 快速判别：若全段为正，且所有存在复权差异的 K 线均满足等比关系（r/q 跨 OHLC 恒定，如 02800.HK 或纯拆股无现金分红），直接原样返回。
+  const allQfqPositive = aligned.every(({ q }) => q.low > 0 && q.open > 0 && q.close > 0 && q.high > 0)
+  if (allQfqPositive) {
+    let adjustedCount = 0
+    let multiplicativeCount = 0
+    for (const { q, r } of aligned) {
+      const diffTol = Math.max(0.005, 0.002 * r.close)
+      if (Math.abs(r.close - q.close) <= diffTol && Math.abs(r.open - q.open) <= diffTol) continue
+      adjustedCount++
+      if (r.high - r.low <= 1e-6) {
+        multiplicativeCount++
+        continue
+      }
+      const ratios = [r.open / q.open, r.high / q.high, r.low / q.low, r.close / q.close]
+      const rMin = Math.min(...ratios)
+      const rMax = Math.max(...ratios)
+      if (rMin > 0 && rMax / rMin - 1 <= 0.003) multiplicativeCount++
+    }
+    if (adjustedCount === 0 || (adjustedCount >= 3 && multiplicativeCount / adjustedCount >= 0.9)) {
+      return [...qfqBars]
+    }
+  }
+
+  // 步骤 1：在单根 K 线四点 (O, C, H, L) 上做线性回归，识别无根内除权除息的干净 K 线及其拆股因子 S_est。
+  const cleanS: Array<number | undefined> = new Array(n).fill(undefined)
+  for (let i = 0; i < n; i++) {
+    const { q, r } = aligned[i]!
+    const rPts = [r.open, r.close, r.high, r.low]
+    const qPts = [q.open, q.close, q.high, q.low]
+    const rMean = (rPts[0]! + rPts[1]! + rPts[2]! + rPts[3]!) / 4
+    const qMean = (qPts[0]! + qPts[1]! + qPts[2]! + qPts[3]!) / 4
+    let cov = 0
+    let varQ = 0
+    for (let k = 0; k < 4; k++) {
+      const dq = qPts[k]! - qMean
+      cov += (rPts[k]! - rMean) * dq
+      varQ += dq * dq
+    }
+    if (varQ > 1e-10 && cov > 0) {
+      const sEst = cov / varQ
+      const offs = rPts.map((rv, k) => rv / sEst - qPts[k]!)
+      const spread = Math.max(...offs) - Math.min(...offs)
+      const scale = Math.max(Math.abs(r.close / sEst), 1)
+      if (spread <= Math.max(0.015, 0.002 * scale)) {
+        cleanS[i] = sEst
+      }
+    }
+  }
+
+  // 步骤 2：自新向旧构建分段常值拆股因子 S[i]（锚定最新一根 S = 1.0），仅在相邻更早干净 K 线共振确认时切换平台，
+  // 过滤月/周 K 根内除息造成的假拆股跳变。
+  const S = new Array<number>(n).fill(1)
+  const cleanIdx: number[] = []
+  const posInClean = new Map<number, number>()
+  for (let i = 0; i < n; i++) {
+    if (cleanS[i] !== undefined) {
+      posInClean.set(i, cleanIdx.length)
+      cleanIdx.push(i)
+    }
+  }
+  let curS = 1
+  for (let i = n - 1; i >= 0; i--) {
+    const sc = cleanS[i]
+    if (sc !== undefined && Math.abs(sc / curS - 1) > 0.015) {
+      const k = posInClean.get(i)!
+      const olderS = k > 0 ? cleanS[cleanIdx[k - 1]!] : undefined
+      const confirmed = k === 0 || (olderS !== undefined && Math.abs(olderS / sc - 1) <= 0.02)
+      if (confirmed) {
+        const plateau: number[] = [sc]
+        for (let m = k - 1; m >= Math.max(0, k - 11); m--) {
+          const os = cleanS[cleanIdx[m]!]
+          if (os !== undefined && Math.abs(os / sc - 1) <= 0.02) plateau.push(os)
+          else break
+        }
+        curS = median(plateau)
+      }
+    }
+    S[i] = curS
+  }
+
+  // 步骤 3：计算每根收盘对应的累计扣减分红 D[i] = raw.close / S[i] - qfq.close。
+  const D = new Array<number>(n)
+  for (let i = 0; i < n; i++) {
+    const { q, r } = aligned[i]!
+    D[i] = r.close / S[i]! - q.close
+  }
+
+  // 步骤 4：自新向旧递推等比乘子 M[i]（M[n-1] = 1.0）：每次除息将历史价格按 (P_sa - d) / P_sa 等比缩放。
+  const M = new Array<number>(n).fill(1)
+  for (let i = n - 2; i >= 0; i--) {
+    const pSa = aligned[i]!.r.close / S[i]!
+    const dDiv = D[i]! - D[i + 1]!
+    if (dDiv > 1e-4 && pSa > dDiv * 1.01) {
+      M[i] = M[i + 1]! * ((pSa - dDiv) / pSa)
+    } else if (dDiv < -1e-4 && pSa > 0) {
+      const k = (pSa - dDiv) / pSa
+      M[i] = k > 0.2 && k < 5 ? M[i + 1]! * k : M[i + 1]!
+    } else {
+      M[i] = M[i + 1]!
+    }
+  }
+
+  // 步骤 5：逐根生成等比前复权 OHLC（处理月/周 K 根内除息的高低点跨段情况，保证 0 < low <= open,close <= high）。
+  const result = [...qfqBars]
+  for (let i = 0; i < n; i++) {
+    const { index, q, r } = aligned[i]!
+    const sCur = S[i]!
+    const dCur = D[i]!
+    const mCur = M[i]!
+    const hasIntraBarEvent = i > 0 && (Math.abs(S[i - 1]! / sCur - 1) > 0.005 || Math.abs(D[i - 1]! - dCur) > 1e-3)
+
+    const adjPoint = (rv: number, qv: number, mode: 'open' | 'close' | 'high' | 'low'): number => {
+      if (!hasIntraBarEvent) return (rv / sCur) * mCur
+      const sPre = S[i - 1]!
+      const dPre = D[i - 1]!
+      const mPre = M[i - 1]!
+      const errPost = Math.abs(rv / sCur - dCur - qv)
+      const errPre = Math.abs(rv / sPre - dPre - qv)
+      const preVal = (rv / sPre) * mPre
+      const postVal = (rv / sCur) * mCur
+      const tol = Math.max(0.02, 0.002 * Math.max(Math.abs(r.close / sCur), 1))
+      if (errPre <= tol || errPost <= tol) {
+        return errPre < errPost ? preVal : postVal
+      }
+      const qPostVal = (qv + dCur) * mCur
+      if (mode === 'high' && qPostVal > 0) return Math.max(preVal, qPostVal)
+      if (mode === 'low' && qPostVal > 0) return Math.min(preVal, qPostVal)
+      return errPre < errPost ? preVal : postVal
+    }
+
+    const open = roundAdjustedPrice(adjPoint(r.open, q.open, 'open'))
+    const close = roundAdjustedPrice(adjPoint(r.close, q.close, 'close'))
+    const rawHigh = roundAdjustedPrice(adjPoint(r.high, q.high, 'high'))
+    const rawLow = roundAdjustedPrice(adjPoint(r.low, q.low, 'low'))
+    const high = Math.max(open, close, rawHigh, rawLow)
+    const low = Math.min(open, close, rawHigh, rawLow)
+    if (!(open > 0 && close > 0 && high > 0 && low > 0)) return [...qfqBars]
+
+    result[index] = {
+      openTime: q.openTime,
+      open,
+      high,
+      low,
+      close,
+      volume: q.volume,
+      closeTime: q.closeTime,
+    }
+  }
+  return result
+}
+
+/* ------------------------------------------------------------------ */
 /* 腾讯行情客户端（无凭证、可注入 fetch，便于单测）                            */
 /* ------------------------------------------------------------------ */
 
@@ -873,8 +1107,8 @@ export class TencentRestClient {
   }
 
   /**
-   * K 线（日/周/月走 fqkline 前权 qfq；5m/30m 分钟线走 mkline 端点）。
-   * 港股 mkline 端点不支持分钟线，请求 5m/30m 会抛出 TRADING_UNSUPPORTED_INTERVAL。
+   * K 线（日/周/月走 fqkline/hkfqkline 前权 qfq，并配对 kline/kline 未复权序列转为等比前复权以消除长周期负价与涨幅失真；
+   * 5m/30m 分钟线走 mkline 端点）。港股 mkline 端点不支持分钟线，请求 5m/30m 会抛出 TRADING_UNSUPPORTED_INTERVAL。
    */
   async getKlines(symbol: string, interval: Interval, limit?: number): Promise<Kline[]> {
     const sym = normalizeSymbol(this.#market, symbol)
@@ -901,11 +1135,13 @@ export class TencentRestClient {
     const bases = isMinute ? [this.#mklineBaseUrl] : this.#klineBaseUrls
 
     let payload: TencentKlinePayload | undefined
+    let matchedBase: string | undefined
     let lastError: TradingServiceError | undefined
     for (const base of bases) {
       const attempt = await this.#requestKlinePayload(urlFor(base), sym)
       if (attempt.ok) {
         payload = attempt.payload
+        matchedBase = base
         break
       }
       lastError = attempt.error
@@ -930,6 +1166,7 @@ export class TencentRestClient {
     const market = payload.data?.[wire]
     // 键回落（2026-08-31 实证，美团 hk03690）：hkfqkline 对无前权事件的代码返回
     // `day`（未复权）而非 `qfqday`——优先 qfq 键，缺失回落裸键，行结构相同。
+    const hasQfqKey = !isMinute && Array.isArray(market?.[mapping.key])
     const raw = isMinute
       ? market?.[mapping.key]
       : (market?.[mapping.key] ?? market?.[mapping.tf])
@@ -940,29 +1177,24 @@ export class TencentRestClient {
         `Tencent klines for ${sym}: no ${mapping.key}/${mapping.tf} rows (unknown/delisted symbol?)`,
       )
     }
-    const klines: Kline[] = []
-    for (const row of rows) {
-      if (!Array.isArray(row) || typeof row[0] !== 'string') {
-        throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Tencent klines for ${sym}: malformed row ${JSON.stringify(row)?.slice(0, 80)}`)
+    const klines = parseTencentKlineRows(rows, sym, mapping, isMinute)
+
+    // 腾讯个股 qfq 为减法前复权（分红累计超历史价时出负价）。当返回了 qfq 键且不少于 2 根时，
+    // 在同一可用主机补拉未复权 kline/kline 并转换为等比前复权；补拉失败则静默回落原 qfq，不拖垮主取数。
+    if (hasQfqKey && klines.length >= 2 && matchedBase !== undefined) {
+      const rawUrl = `${matchedBase}/appstock/app/kline/kline?param=${wire},${mapping.tf},,,${count}`
+      const rawAttempt = await this.#requestKlinePayload(rawUrl, sym)
+      if (rawAttempt.ok && rawAttempt.payload.code === 0) {
+        const rawList = rawAttempt.payload.data?.[wire]?.[mapping.tf]
+        if (Array.isArray(rawList) && rawList.length >= 2) {
+          try {
+            const unadjusted = parseTencentKlineRows(rawList, sym, mapping, false)
+            return convertAdditiveQfqToProportional(klines, unadjusted)
+          } catch {
+            // 未复权个别坏行不影响主路径，回落 qfq
+          }
+        }
       }
-      const open = num(String(row[1]))
-      const close = num(String(row[2]))
-      const high = num(String(row[3]))
-      const low = num(String(row[4]))
-      const volume = num(String(row[5]))
-      if (open === undefined || close === undefined || high === undefined || low === undefined) {
-        throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Tencent klines for ${sym}: malformed row values ${JSON.stringify(row).slice(0, 80)}`)
-      }
-      const openTime = isMinute ? minuteKlineTimeToEpochMs(row[0]) : klineDateToEpochMs(row[0])
-      klines.push({
-        openTime,
-        open,
-        high,
-        low,
-        close,
-        volume: volume ?? 0,
-        closeTime: openTime + mapping.durationMs - 1,
-      })
     }
     return klines
   }

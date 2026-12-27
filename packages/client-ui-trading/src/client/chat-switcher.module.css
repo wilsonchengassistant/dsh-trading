@@ -183,6 +183,28 @@
 .itemRow[data-active='true'] .item {
   font-weight: 600;
 }
+.itemEditing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 4px 4px 20px;
+}
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--dsw-futu-accent);
+  border-radius: var(--dsw-futu-radius-sm, 6px);
+  background: var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-text-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  outline: none;
+}
 .itemActions {
   display: inline-flex;
   align-items: center;
@@ -217,15 +239,30 @@
 .actionBtn[data-pinned='true'] {
   color: var(--dsw-futu-accent);
 }
+@keyframes dotSpin {
+  to { transform: rotate(360deg); }
+}
 .dot {
   flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  box-sizing: border-box;
   background: var(--dsw-futu-border-default);
 }
 .dot[data-running='true'] {
-  background: var(--dsw-futu-down);
+  width: 9px;
+  height: 9px;
+  background: transparent;
+  border: 1.5px solid var(--dsw-futu-border-default);
+  border-top-color: var(--dsw-futu-accent);
+  animation: dotSpin 0.75s linear infinite;
+}
+.dot[data-unread='true'] {
+  background: #22c55e;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot[data-running='true'] { animation: none; }
 }
 .itemTitle {
   flex: 1;

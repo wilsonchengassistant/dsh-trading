@@ -34,10 +34,14 @@ const INTRADAY_RUNTIME_FALLBACK_TTL_MS = 60_000
 const FALLBACK_MARKETS: readonly MarketId[] = ['cn', 'hk', 'us', 'crypto', 'futures', 'global']
 const SYNC_INTERVALS: ReadonlyArray<{ id: string; key: MarketLocaleKey }> = [
   { id: INTRADAY_VIEW_INTERVAL, key: 'multiQuote.interval.intraday' },
-  { id: '1d', key: 'interval.1d' },
-  { id: '1w', key: 'interval.1w' },
+  { id: '5m', key: 'interval.5m' },
   { id: '15m', key: 'interval.15m' },
+  { id: '30m', key: 'interval.30m' },
   { id: '1h', key: 'interval.1h' },
+  { id: '1d', key: 'interval.1d' },
+  { id: '5d', key: 'interval.5d' },
+  { id: '1w', key: 'interval.1w' },
+  { id: '1M', key: 'interval.1M' },
 ]
 
 const EMPTY_WATCHLISTS: Watchlists = {}
